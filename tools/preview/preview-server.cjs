@@ -37,6 +37,9 @@ const marketing = require(path.join(root, "api-server", "jobMarketingService.js"
 const { createMemoryMarketingStore } = require(path.join(root, "api-server", "jobMarketingMemoryStore.js"));
 const jobPostings = require(path.join(root, "api-server", "jobPostingService.js"));
 const { createMemoryJobPostingStore } = require(path.join(root, "api-server", "jobPostingMemoryStore.js"));
+const vacancies = require(path.join(root, "api-server", "jobVacancyService.js"));
+const { createMemoryVacancyStore } = require(path.join(root, "api-server", "jobVacancyMemoryStore.js"));
+const jmShared = import(require("node:url").pathToFileURL(path.join(root, "shared", "jobMarketing.mjs")).href);
 
 const dist = path.join(root, "react-app", "dist");
 const indexPath = path.join(dist, "index.html");
@@ -86,7 +89,13 @@ const contactStore = contacts.createMemoryContactStore(candidates);
 const marketingTable = !process.argv.includes("--no-marketing-table");
 const marketingStore = createMemoryMarketingStore({ ready: marketingTable });
 const postingsTable = marketingTable && !process.argv.includes("--no-postings-table");
-const postingStore = createMemoryJobPostingStore({ marketingStore, candidates, selectionStore: store, ready: postingsTable });
+// 募集案件（第6弾）。--no-vacancies-table で migration 006 適用前（未作成。原稿の詳細項目の列も無い）を再現する。--vacancy-demo で募集案件の架空データを追加する
+const vacanciesTable = postingsTable && !process.argv.includes("--no-vacancies-table");
+const postingStore = createMemoryJobPostingStore({ marketingStore, candidates, selectionStore: store, ready: postingsTable, revisionExt: vacanciesTable });
+const vacancyStore = createMemoryVacancyStore({ postingStore, ready: vacanciesTable });
+// 求人一覧・応募者のひも付け・CSV取込は、募集案件のテーブルが有れば募集案件に対応した保存先を使う（本番の server.js と同じ）
+const pstore = vacanciesTable ? vacancyStore : postingStore;
+const vacancyDemo = process.argv.includes("--vacancy-demo");
 
 // 実CSVの確認（--real-csv <フォルダ>）。Indeedのレポート（EngagementSummary_*.csv・JobsCampaigns_*.csv）と旧管理CSV（求人マーケティング*.csv）だけを読み取り、
 // メモリ上に「確認待ち」として保持する。職種・年・「応募」の意味などは画面で利用者が確定し、取込後もメモリ内のみ（DB・Gitには入らない）。
@@ -220,6 +229,66 @@ async function seedPostings() {
   await link(900010, air.id);
 }
 
+// 募集案件の架空データ（第6弾・--vacancy-demo）。本番と同じ形のデータを架空の値で再現する（実在の求人・応募者ではない）。
+// * CAD：勤務地（CSV）がときがわ町の求人が「本社」、相模原市の求人が「ときがわ」に割り当てられている（本番の誤割当と同じ形。補正しない）
+// * 営業：旧ID（募集終了）と新ID（募集中）の2つの掲載回。関係は未記録（根拠なく確定しない）
+// * 空調：手入力の掲載回（求人IDなし）とCSVの掲載回の2つを同じ募集案件の別掲載回として所属（⑫A）
+// * 分析：原稿変更（9/15）と有料への切替（10/15）があり、月間合計しかない実績（7〜11月）。9月・10月は「変更を含む月」
+async function seedVacancies() {
+  const m = await jmShared;
+  const by = "preview-seed@web";
+  const created = await marketing.createCategory(marketingStore, { name: "空調設備工事スタッフ" }, by).catch(() => null);
+  const cats = (await marketing.overview(marketingStore)).categories;
+  const cat = name => cats.find(c => c.name === name).id;
+  const HEADER = ["求人名", "参照番号", "勤務地", "ステータス", "表示回数", "クリック数", "クリック率", "応募開始数", "応募数", "費用", "通貨"];
+  let hashSeq = 0;
+  const importJobs = async (rows, categoryId, month, planType = "free") => {
+    const range = m.monthRange(month);
+    const fileName = `JobsCampaigns_${range.start.replaceAll("-", "")}_${range.end.replaceAll("-", "")}_架空.csv`;
+    const parsed = m.parseIndeedJobs([HEADER, ...rows], fileName);
+    const entries = parsed.postings.map(p => m.jobsPostingRecord(p, { categoryId, periodStart: range.start, periodEnd: range.end, planType, periodConfirmed: true, filePeriod: { start: range.start, end: range.end } }));
+    hashSeq += 1;
+    return marketing.importCsv(pstore, { file_name: fileName, file_hash: "e".repeat(60) + String(hashSeq).padStart(4, "0"), format: "indeed_jobs", entries }, by);
+  };
+  await importJobs([["架空：CADオペレーター/設計補助", "fic-a072", "埼玉県比企郡ときがわ町", "募集終了", "16", "6", "0.375", "0", "0", "0", "JPY"]], cat("CADオペ（本社）"), "2026-10");
+  await importJobs([["架空：設備CADオペレーター(施工図)", "fic-89b6", "神奈川県相模原市中央区", "募集終了", "458", "87", "0.19", "2", "2", "0", "JPY"]], cat("CADオペ（ときがわ）"), "2026-10", "paid");
+  await importJobs([["架空：ルート営業（旧ID）", "fic-sales-old", "", "募集終了", "52", "6", "0.115", "1", "1", "0", "JPY"]], cat("営業"), "2026-05");
+  await importJobs([["架空：ルート営業（旧ID）", "fic-sales-new", "", "募集中", "106", "7", "0.066", "0", "0", "0", "JPY"]], cat("営業"), "2026-06");
+  const hvac = cat("空調設備工事スタッフ");
+  const months = [["2026-07", 1651, 74, 0, 0], ["2026-08", 1817, 97, 1, 1], ["2026-09", 1971, 80, 1, 1], ["2026-10", 1829, 96, 1, 0], ["2026-11", 2274, 91, 4, 4]];
+  for (const [mo, imp, clk, st, ap] of months)
+    await importJobs([["架空：空調設備工事スタッフ（経験者）", "fic-hvac-1", "神奈川県相模原市中央区", "募集中", String(imp), String(clk), "0.05", String(st), String(ap), "30000", "JPY"]], hvac, mo, mo >= "2026-10" ? "paid" : "free");
+  const view = await jobPostings.overview(pstore);
+  const pid = jobId => view.postings.find(p => p.job_id === jobId).id;
+  // 空調の手入力の掲載回（求人IDなし）と、CSVの掲載回の原稿版（9/15 に第2版）・掲載状態（10/15 に有料へ切替）
+  const manual = await jobPostings.createPosting(pstore, { category_id: hvac, media: "Indeed", title: "架空：【1人親方・正社員同時募集】空調設備工事スタッフ", body: "架空の求人内容です。\n・空調設備の設置\n・保守点検", visibility: "public", effective_date: "2026-11-24" }, by);
+  const hvacCsv = pid("fic-hvac-1");
+  await postingStore.transaction(async tx => {
+    await tx.insertRevision({ posting_id: hvacCsv, revision_no: 1, title: "架空：空調設備工事スタッフ（経験者）", body: "架空の初版", actor: by, created_at: "2026-07-01 09:00" });
+    await tx.insertRevision({ posting_id: hvacCsv, revision_no: 2, title: "架空：空調設備工事スタッフ（経験者・未経験歓迎）", body: "架空の第2版\n・未経験歓迎を追記", salary: "月給30万円〜", change_summary: "タイトルに未経験歓迎を追加・給与を明記", change_reason: "架空：応募開始が少ないため", actor: by, created_at: "2026-09-15 10:00" });
+    await tx.insertVisibility({ posting_id: hvacCsv, seq: 1, previous_visibility: null, visibility: "public", effective_date: "2026-07-01", reason: null, actor: by });
+  });
+  await marketing.savePlanEvent(marketingStore, { category_id: hvac, posting_id: hvacCsv, status: "free", effective_date: "2026-07-01" }, by);
+  await marketing.savePlanEvent(marketingStore, { category_id: hvac, posting_id: hvacCsv, status: "paid", effective_date: "2026-10-15", budget: "30000", note: "架空：有料掲載へ切替" }, by);
+  const vac = body => vacancies.createVacancy(vacancyStore, { registered_on: "2026-11-24", ...body }, by);
+  const vHvac = await vac({ department: "工事部", job_type: "空調設備工事スタッフ", recruit_class: "general", location: "相模原市中央区", category_id: hvac });
+  await vac({ department: "設計部", job_type: "CADオペレーター", recruit_class: "general", location: "ときがわ町", category_id: cat("CADオペ（ときがわ）") });
+  await vac({ department: "設計部", job_type: "CADオペレーター", recruit_class: "general", location: "相模原市中央区", category_id: cat("CADオペ（本社）"), creator_name: "架空 総務" });
+  const vSales = await vac({ department: "営業部", job_type: "ルート営業", recruit_class: "general", location: "ときがわ", category_id: cat("営業") });
+  await vac({ department: "電気工事部", job_type: "電気工事士", recruit_class: "part", location: "ときがわ", category_id: cat("電気工事士") }); // 原稿未登録（下書き）
+  const assign = (postingId, vacancyId) => vacancies.assignPosting(vacancyStore, postingId, { vacancy_id: vacancyId, expected_seq: 0, reason: "架空：移行", confirm_category: true }, by);
+  await assign(hvacCsv, vHvac.id);
+  await assign(manual.id, vHvac.id);
+  await assign(pid("fic-sales-old"), vSales.id);
+  await assign(pid("fic-sales-new"), vSales.id);
+  // 応募者：掲載回へのひも付け・募集案件だけのひも付け・内定（採用数）
+  candidates.push({ ...blank, id: 900030, name_kanji: "表示確認用・募集案件内定", name_kana: "ヒョウジカクニンヨウ", status: 5, applied_at: "2026-11-05", source_type: "求人", agent_name: "Indeed", created_at: "2026-11-05T01:00:00Z" });
+  const link = (cid, value) => jobPostings.setCandidateLink(pstore, cid, { ...value, expected_link_id: null, reason: "架空データ" }, by);
+  await link(900030, { posting_id: hvacCsv });
+  await link(900011, { vacancy_id: vHvac.id });
+  return created;
+}
+
 // 架空の選考履歴（実際の操作と同じく selectionService 経由で追記する）
 async function seedHistory() {
   const step = async (id, kind, event_date, extra = {}) => {
@@ -282,7 +351,7 @@ async function selectionCall(res, work) {
   try {
     send(res, 200, await work());
   } catch (err) {
-    send(res, err.status || 500, { error: err.status ? err.message : "Local preview error", code: err.code, fields: err.fields, problems: err.problems });
+    send(res, err.status || 500, { error: err.status ? err.message : "Local preview error", code: err.code, fields: err.fields, field_errors: err.field_errors, posting_id: err.posting_id, vacancy_id: err.vacancy_id, problems: err.problems });
   }
 }
 const actor = "preview@web";
@@ -304,27 +373,52 @@ async function api(req, res, pathname) {
 
   // 本番と同じ求人一覧API（jobPostingService）をメモリ保存先で実行する
   if (pathname === "/api/job-postings") {
-    if (method === "GET") return selectionCall(res, () => jobPostings.overview(postingStore));
-    if (method === "POST") { const body = await readBody(req); return selectionCall(res, () => jobPostings.createPosting(postingStore, body, actor)); }
+    if (method === "GET") return selectionCall(res, () => jobPostings.overview(pstore));
+    if (method === "POST") { const body = await readBody(req); return selectionCall(res, () => jobPostings.createPosting(pstore, body, actor)); }
   }
-  const jp = /^\/api\/job-postings\/(\d+)(?:\/(candidates|revisions|visibility))?$/.exec(pathname);
+  const jp = /^\/api\/job-postings\/(\d+)(?:\/(candidates|revisions|visibility|vacancy|job-id))?$/.exec(pathname);
   if (jp) {
     const [, postingId, part] = jp;
-    if (!part && method === "GET") return selectionCall(res, () => jobPostings.detail(postingStore, postingId));
-    if (part === "candidates" && method === "GET") return selectionCall(res, () => jobPostings.candidates(postingStore, postingId, new URL(req.url, "http://x").searchParams.get("kind")));
+    if (!part && method === "GET") return selectionCall(res, () => jobPostings.detail(pstore, postingId));
+    if (part === "candidates" && method === "GET") return selectionCall(res, () => jobPostings.candidates(pstore, postingId, new URL(req.url, "http://x").searchParams.get("kind")));
     const body = method === "POST" ? await readBody(req) : {};
-    if (part === "revisions" && method === "POST") return selectionCall(res, () => jobPostings.addRevision(postingStore, postingId, body, actor));
-    if (part === "visibility" && method === "POST") return selectionCall(res, () => jobPostings.setVisibility(postingStore, postingId, body, actor));
+    if (part === "revisions" && method === "POST") return selectionCall(res, () => jobPostings.addRevision(pstore, postingId, body, actor));
+    if (part === "visibility" && method === "POST") return selectionCall(res, () => jobPostings.setVisibility(pstore, postingId, body, actor));
+    if (part === "vacancy" && method === "POST") return selectionCall(res, () => vacancies.assignPosting(vacancyStore, postingId, body, actor));
+    if (part === "job-id" && method === "POST") return selectionCall(res, () => vacancies.addPostingJobId(vacancyStore, postingId, body, actor));
     return send(res, 404, { error: "Not found" });
   }
   const cjp = /^\/api\/candidates\/(\d+)\/job-posting$/.exec(pathname);
-  if (cjp && method === "GET") return selectionCall(res, () => jobPostings.candidateLink(postingStore, cjp[1]));
+  if (cjp && method === "GET") return selectionCall(res, () => jobPostings.candidateLink(pstore, cjp[1]));
+
+  // 本番と同じ募集案件API（jobVacancyService）をメモリ保存先で実行する。URLからの取得は、プレビューでは許可した媒体なし（Indeed等は貼り付けで抽出）
+  if (pathname === "/api/job-vacancies") {
+    if (method === "GET") return selectionCall(res, () => vacancies.overview(vacancyStore));
+    if (method === "POST") { const body = await readBody(req); return selectionCall(res, () => vacancies.createVacancy(vacancyStore, body, actor, { requireKey: true })); }
+  }
+  if (pathname === "/api/job-vacancies/fetch-content" && method === "POST") {
+    const body = await readBody(req);
+    return selectionCall(res, () => vacancies.fetchContent(body, { allowedHosts: String(process.env.JOB_FETCH_ALLOWED_HOSTS || "").split(",").filter(Boolean), allowPrivate: process.env.JOB_FETCH_ALLOW_PRIVATE === "1" }));
+  }
+  const jv = /^\/api\/job-vacancies\/(\d+)(?:\/(close|reopen|postings|successions|candidates))?$/.exec(pathname);
+  if (jv) {
+    const [, vacancyId, part] = jv;
+    if (!part && method === "GET") return selectionCall(res, () => vacancies.detail(vacancyStore, vacancyId));
+    if (part === "candidates" && method === "GET") return selectionCall(res, () => vacancies.candidates(vacancyStore, vacancyId, new URL(req.url, "http://x").searchParams.get("kind")));
+    const body = method === "POST" || method === "PUT" ? await readBody(req) : {};
+    if (!part && method === "PUT") return selectionCall(res, () => vacancies.updateVacancy(vacancyStore, vacancyId, body, actor));
+    if (part === "close" && method === "POST") return selectionCall(res, () => vacancies.closeVacancy(vacancyStore, vacancyId, body, actor));
+    if (part === "reopen" && method === "POST") return selectionCall(res, () => vacancies.reopenVacancy(vacancyStore, vacancyId, body, actor));
+    if (part === "postings" && method === "POST") return selectionCall(res, () => vacancies.addPosting(vacancyStore, vacancyId, body, actor));
+    if (part === "successions" && method === "POST") return selectionCall(res, () => vacancies.addSuccession(vacancyStore, vacancyId, body, actor));
+    return send(res, 404, { error: "Not found" });
+  }
 
   // 本番と同じ求人分析API（jobMarketingService）をメモリ保存先で実行する
   if (pathname === "/api/job-marketing" && method === "GET")
-    return selectionCall(res, async () => ({ ...(await marketing.overview(marketingStore)), ...(realCsvDir ? { preview_pending_files: true } : {}) }));
+    return selectionCall(res, async () => ({ ...(await marketing.overview(vacanciesTable ? vacancyStore : marketingStore)), ...(realCsvDir ? { preview_pending_files: true } : {}) }));
   if (pathname === "/api/job-marketing/pending-files" && method === "GET") return selectionCall(res, pendingList);
-  const jm = /^\/api\/job-marketing\/(categories|plan-events|records|imports|references)(?:\/(\d+)(?:\/(void))?)?$/.exec(pathname);
+  const jm = /^\/api\/job-marketing\/(categories|plan-events|records|imports|references)(?:\/(\d+)(?:\/(void|move))?)?$/.exec(pathname);
   if (jm) {
     const [, kind, itemId, action] = jm;
     const body = method === "GET" || method === "DELETE" ? {} : await readBody(req);
@@ -332,9 +426,10 @@ async function api(req, res, pathname) {
     if (kind === "categories" && itemId && method === "PATCH") return selectionCall(res, () => marketing.updateCategory(marketingStore, itemId, body, actor));
     if (kind === "plan-events" && !itemId && method === "POST") return selectionCall(res, () => marketing.savePlanEvent(marketingStore, body, actor));
     if (kind === "plan-events" && itemId && action === "void" && method === "POST") return selectionCall(res, () => marketing.voidPlanEvent(marketingStore, itemId, body, actor));
-    if (kind === "records" && !itemId && method === "POST") return selectionCall(res, () => marketing.saveRecord(marketingStore, body, actor));
+    if (kind === "records" && !itemId && method === "POST") return selectionCall(res, () => marketing.saveRecord(vacanciesTable ? vacancyStore : marketingStore, body, actor));
     if (kind === "records" && itemId && action === "void" && method === "POST") return selectionCall(res, () => marketing.voidRecord(marketingStore, itemId, body, actor));
-    if (kind === "imports" && !itemId && method === "POST") return selectionCall(res, () => marketing.importCsv(marketingStore, body, actor));
+    if (kind === "records" && itemId && action === "move" && method === "POST") return selectionCall(res, () => marketing.moveRecord(vacanciesTable ? vacancyStore : marketingStore, itemId, body, actor));
+    if (kind === "imports" && !itemId && method === "POST") return selectionCall(res, () => marketing.importCsv(vacanciesTable ? vacancyStore : marketingStore, body, actor));
     if (kind === "references" && !itemId && method === "POST") return selectionCall(res, () => marketing.createReference(marketingStore, body, actor));
     if (kind === "references" && itemId && method === "PUT") return selectionCall(res, () => marketing.updateReference(marketingStore, itemId, body, actor));
     if (kind === "references" && itemId && method === "DELETE") return selectionCall(res, () => marketing.deleteReference(marketingStore, itemId, actor));
@@ -368,10 +463,10 @@ async function api(req, res, pathname) {
       const { job_posting: link, ...fields } = body;
       const candidate = { ...blank, ...fields, id: 900000 + candidates.length + 1, status: body.status || 1, applied_at: body.applied_at || flow.todayTokyo(), created_at: new Date().toISOString() };
       candidates.unshift(candidate);
-      if (link && typeof link === "object" && link.posting_id != null && link.posting_id !== "") {
+      if (link && typeof link === "object" && ((link.posting_id != null && link.posting_id !== "") || (link.vacancy_id != null && link.vacancy_id !== ""))) {
         try {
           if (!postingsTable) throw Object.assign(new Error(jobPostings.UNAVAILABLE_MESSAGE), { status: 503, code: "postings_unavailable" });
-          await postingStore.transaction(tx => jobPostings.applyLink(tx, { id: String(candidate.id), is_coop: candidate.is_coop === true, source_type: candidate.source_type ?? null }, { posting_id: link.posting_id, expected_link_id: null, reason: link.reason }, actor));
+          await pstore.transaction(tx => jobPostings.applyLink(tx, { id: String(candidate.id), is_coop: candidate.is_coop === true, source_type: candidate.source_type ?? null }, { posting_id: link.posting_id, vacancy_id: link.vacancy_id, expected_link_id: null, reason: link.reason }, actor));
         } catch (err) {
           candidates.splice(candidates.indexOf(candidate), 1);
           return send(res, err.status || 500, { error: err.status ? err.message : "Local preview error", code: err.code });
@@ -423,7 +518,7 @@ async function api(req, res, pathname) {
       const nextCandidate = { id: String(c.id), is_coop: isCoop, source_type: body.source_type || null };
       if (postingsTable) {
         try {
-          await postingStore.transaction(async tx => {
+          await pstore.transaction(async tx => {
             if (Object.prototype.hasOwnProperty.call(body, "job_posting")) await jobPostings.applyLink(tx, nextCandidate, body.job_posting, actor);
             await jobPostings.assertLinkConsistent(tx, nextCandidate);
           });
@@ -474,6 +569,7 @@ const contentTypes = {
 
 (historyTable ? seedHistory() : Promise.resolve()).then(() => marketingTable && !realCsvDir && !seedJson ? seedMarketing() : null)
   .then(() => postingsTable && !realCsvDir && !seedJson ? seedPostings() : null)
+  .then(() => vacanciesTable && vacancyDemo ? seedVacancies() : null)
   .then(() => marketingTable && seedJson ? seedSnapshot(seedJson) : null).then(() => http.createServer(async (req, res) => {
   try {
     const pathname = new URL(req.url, `http://${host}:${port}`).pathname;

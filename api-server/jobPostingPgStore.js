@@ -6,8 +6,11 @@
 const TABLES = ["job_marketing_posting_revisions", "job_marketing_posting_visibility", "candidate_job_posting_links"];
 const tokyo = column => `to_char(${column} AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD HH24:MI') AS ${column}`;
 const num = value => value == null ? null : Number(value);
+// migration 006 で追加した詳細項目の列。列が無い（006 未適用の）DBでも読めるよう to_jsonb で読む（無ければ NULL）
+const EXT_COLUMNS = ["media_job_id", "job_description", "fixed_overtime", "break_time", "requirements", "benefits"];
+const extSelect = (alias, only = EXT_COLUMNS) => EXT_COLUMNS.map(c => only.includes(c) ? `(to_jsonb(${alias}) ->> '${c}') AS ${c}` : `NULL::text AS ${c}`).join(", ");
 const REVISION_COLUMNS = `id::text AS id, posting_id::text AS posting_id, revision_no, title, body, url, location, employment_type, salary, work_hours,
-            holidays, other_conditions, contact_person, change_summary, change_reason, actor, ${tokyo("created_at")}`;
+            holidays, other_conditions, contact_person, ${extSelect("r")}, change_summary, change_reason, actor, ${tokyo("created_at")}`;
 
 // 一覧・詳細の読み取り（read）で使う SELECT。パラメータを持たない固定の文だけ（1回の往復でまとめて送るため）。
 // 結果の形は tx の list* と同じ（日別データ daily は一覧・詳細で使わないため読まない）
@@ -16,12 +19,12 @@ const READ_SQL = {
     FROM public.job_marketing_categories ORDER BY sort_order, id`,
   postings: `SELECT id::text AS id, category_id::text AS category_id, media, external_key, job_id, title, actor, ${tokyo("created_at")}
     FROM public.job_marketing_postings ORDER BY id`,
-  revisions: `SELECT ${REVISION_COLUMNS} FROM public.job_marketing_posting_revisions ORDER BY posting_id, revision_no`,
+  revisions: `SELECT ${REVISION_COLUMNS} FROM public.job_marketing_posting_revisions r ORDER BY posting_id, revision_no`,
   // 一覧用：求人ごとの最新の版だけ（全文は読まない）
   latestRevisions: `SELECT DISTINCT ON (posting_id) id::text AS id, posting_id::text AS posting_id, revision_no, title, NULL::text AS body, url, location,
       employment_type, NULL::text AS salary, NULL::text AS work_hours, NULL::text AS holidays, NULL::text AS other_conditions, NULL::text AS contact_person,
-      NULL::text AS change_summary, NULL::text AS change_reason, actor, ${tokyo("created_at")}
-    FROM public.job_marketing_posting_revisions ORDER BY posting_id, revision_no DESC`,
+      ${extSelect("r", ["media_job_id"])}, NULL::text AS change_summary, NULL::text AS change_reason, actor, ${tokyo("created_at")}
+    FROM public.job_marketing_posting_revisions r ORDER BY posting_id, revision_no DESC`,
   visibility: `SELECT id::text AS id, posting_id::text AS posting_id, seq, visibility, previous_visibility,
       to_char(effective_date, 'YYYY-MM-DD') AS effective_date, reason, actor, ${tokyo("created_at")}
     FROM public.job_marketing_posting_visibility ORDER BY posting_id, seq`,
@@ -36,8 +39,10 @@ const READ_SQL = {
   candidates: `SELECT id::text AS id, name_kanji, to_char(applied_at, 'YYYY-MM-DD') AS applied_at, status::text AS status, decline_reason,
       is_coop, is_deleted, source_type, agent_name
     FROM public.candidates`,
-  links: `SELECT id::text AS id, candidate_id::text AS candidate_id, seq, posting_id::text AS posting_id, reason, actor, ${tokyo("created_at")}
-    FROM public.candidate_job_posting_links ORDER BY candidate_id, seq`,
+  // vacancy_id（募集案件だけのひも付け・migration 006）は列が無いDBでも NULL として読む（to_jsonb で列の有無を問わない）
+  links: `SELECT id::text AS id, candidate_id::text AS candidate_id, seq, posting_id::text AS posting_id, (to_jsonb(l) ->> 'vacancy_id') AS vacancy_id,
+      reason, actor, ${tokyo("created_at")}
+    FROM public.candidate_job_posting_links l ORDER BY candidate_id, seq`,
   selectionEvents: `SELECT candidate_id::text AS candidate_id, id::text AS id, seq, kind, stage_number, to_char(event_date, 'YYYY-MM-DD') AS event_date,
       note, attendee, ended_stage, source, target_event_id::text AS target_event_id, payload
     FROM public.candidate_selection_events ORDER BY candidate_id, seq`,
@@ -50,7 +55,17 @@ const READ_MAP = {
 
 function createPgJobPostingStore(db, marketingStore) {
   let readyCache = false;
+  let extCache = false;
   let selectionTableCache = false;
+
+  // 原稿の詳細項目の列（migration 006）の有無。「有る」は確定後キャッシュし、「無い」はキャッシュしない
+  async function revisionExtReady(conn = db) {
+    if (extCache) return true;
+    const result = await conn.query(`SELECT count(*)::int AS n FROM pg_attribute WHERE attrelid = to_regclass('public.job_marketing_posting_revisions')
+      AND attname = ANY($1::text[]) AND NOT attisdropped`, [EXT_COLUMNS]);
+    extCache = result.rows?.[0]?.n === EXT_COLUMNS.length;
+    return extCache;
+  }
 
   // 新しいテーブルと求人分析のテーブルの有無。「有る」は確定後キャッシュし、「無い」はキャッシュしない
   async function ready(conn = db) {
@@ -66,23 +81,23 @@ function createPgJobPostingStore(db, marketingStore) {
     return {
       ...marketingStore.tx(client),
       async listRevisions() {
-        const result = await client.query(
-          `SELECT id::text AS id, posting_id::text AS posting_id, revision_no, title, body, url, location, employment_type, salary, work_hours,
-            holidays, other_conditions, contact_person, change_summary, change_reason, actor, ${tokyo("created_at")}
-          FROM public.job_marketing_posting_revisions ORDER BY posting_id, revision_no`,
-        );
+        const result = await client.query(`SELECT ${REVISION_COLUMNS} FROM public.job_marketing_posting_revisions r ORDER BY posting_id, revision_no`);
         return result.rows;
       },
+      // 詳細項目の列が無い（006 未適用の）DBでは、詳細項目に値がある場合だけ保存せずに止める（値を黙って捨てない）
       async insertRevision(row) {
+        const ext = await revisionExtReady(client);
+        if (!ext && EXT_COLUMNS.some(c => row[c] != null && row[c] !== "")) {
+          throw Object.assign(new Error("原稿の詳細項目（求人ID（URL）・仕事内容・固定残業代・休憩時間・応募条件・待遇）の保存先が未作成です（migration 006 未適用）。詳細項目を空にして保存してください"),
+            { status: 409, code: "revision_ext_unavailable" });
+        }
+        const cols = ["posting_id", "revision_no", "title", "body", "url", "location", "employment_type", "salary", "work_hours", "holidays", "other_conditions",
+          "contact_person", ...(ext ? EXT_COLUMNS : []), "change_summary", "change_reason", "actor"];
+        const types = { posting_id: "bigint", revision_no: "integer" };
         await client.query(
-          `INSERT INTO public.job_marketing_posting_revisions
-            (posting_id, revision_no, title, body, url, location, employment_type, salary, work_hours, holidays, other_conditions, contact_person,
-             change_summary, change_reason, actor)
-          VALUES ($1::bigint, $2::integer, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text, $9::text, $10::text, $11::text, $12::text,
-            $13::text, $14::text, $15::text)`,
-          [row.posting_id, row.revision_no, row.title, row.body ?? null, row.url ?? null, row.location ?? null, row.employment_type ?? null,
-            row.salary ?? null, row.work_hours ?? null, row.holidays ?? null, row.other_conditions ?? null, row.contact_person ?? null,
-            row.change_summary ?? null, row.change_reason ?? null, row.actor ?? null],
+          `INSERT INTO public.job_marketing_posting_revisions (${cols.join(", ")})
+          VALUES (${cols.map((c, i) => `$${i + 1}::${types[c] || "text"}`).join(", ")})`,
+          cols.map(c => row[c] ?? null),
         );
       },
       async listVisibility() {
@@ -101,13 +116,19 @@ function createPgJobPostingStore(db, marketingStore) {
         );
       },
       async listLinks() {
-        const result = await client.query(
-          `SELECT id::text AS id, candidate_id::text AS candidate_id, seq, posting_id::text AS posting_id, reason, actor, ${tokyo("created_at")}
-          FROM public.candidate_job_posting_links ORDER BY candidate_id, seq`,
-        );
+        const result = await client.query(READ_SQL.links);
         return result.rows;
       },
       async insertLink(row) {
+        // 募集案件だけのひも付け（vacancy_id）は migration 006 の列。指定がある場合だけ列を使う（未適用のDBでは従来の列だけ）
+        if (row.vacancy_id != null) {
+          await client.query(
+            `INSERT INTO public.candidate_job_posting_links (candidate_id, seq, posting_id, vacancy_id, reason, actor)
+            VALUES ($1, $2::integer, NULL, $3::bigint, $4::text, $5::text)`,
+            [row.candidate_id, row.seq, row.vacancy_id, row.reason ?? null, row.actor ?? null],
+          );
+          return;
+        }
         // candidate_id の型は列から推論させる（candidates.id の型を推測しない）
         await client.query(
           `INSERT INTO public.candidate_job_posting_links (candidate_id, seq, posting_id, reason, actor)
@@ -186,7 +207,7 @@ function createPgJobPostingStore(db, marketingStore) {
     }
   }
 
-  return { ready, transaction, tx, read };
+  return { ready, transaction, tx, read, revisionExtReady };
 }
 
-module.exports = { createPgJobPostingStore, TABLES, READ_SQL };
+module.exports = { createPgJobPostingStore, TABLES, READ_SQL, EXT_COLUMNS };

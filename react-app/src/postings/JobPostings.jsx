@@ -4,19 +4,20 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { VISIBILITY, filterPostings, mediaKey, visibilityCounts } from "../../../shared/jobPostings.mjs";
 import { PLAN_STATUS } from "../../../shared/jobMarketing.mjs";
+import { matchesQuery } from "../../../shared/jobVacancies.mjs";
 import { Tip } from "../marketing/MarketingForms";
 import { postingsApi, errorText } from "./postingsApi";
 import { CandidatesModal, NewPostingDialog, VisibilityDialog } from "./PostingDialogs";
 import "../marketing/marketing.css";
 import "./postings.css";
 
-const VIEWS = [["public", "公開中"], ["private", "非公開"], ["all", "すべて"]];
+const VIEWS = [["public", "公開中"], ["private", "非公開"], ["ended", "終了"], ["all", "すべて"]];
 
 export function VisibilityChip({ value }) {
   return <span className={`jp-vis is-${value || "unset"}`}>{value ? VISIBILITY[value] : "要設定"}</span>;
 }
 export function VisibilityButton({ posting, onClick }) {
-  const label = posting.visibility === "public" ? "非公開にする" : posting.visibility === "private" ? "公開する" : "公開状態を設定";
+  const label = posting.visibility === "public" ? "非公開にする" : posting.visibility === "private" ? "公開する" : posting.visibility === "ended" ? "再開する" : "公開状態を設定";
   return <button type="button" className={`jm-btn is-small${posting.visibility == null ? " is-primary" : ""}`} onClick={onClick}>{label}</button>;
 }
 // 求人の状態（重要なものだけ。押せるものは該当の操作へ直接移動する。押せない表示はボタンの見た目にしない）
@@ -51,7 +52,9 @@ export default function JobPostings() {
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState(null);
   const [notice, setNotice] = useState("");
-  const view = ["public", "private", "all", "unset"].includes(params.get("view")) ? params.get("view") : "public";
+  // 検索：社内管理番号（掲載回 省26001-B・募集案件 省26001）・タイトル・求人ID・職種
+  const [query, setQuery] = useState("");
+  const view = ["public", "private", "ended", "all", "unset"].includes(params.get("view")) ? params.get("view") : "public";
   const media = params.get("media") || "";
 
   const load = useCallback(() => postingsApi.list().then(res => {
@@ -62,7 +65,8 @@ export default function JobPostings() {
   useEffect(() => { load(); }, [load]);
 
   const rows = useMemo(() => data?.postings || [], [data]);
-  const byMedia = useMemo(() => rows.filter(p => !media || mediaKey(p.media) === media), [rows, media]);
+  const byMedia = useMemo(() => rows.filter(p => (!media || mediaKey(p.media) === media)
+    && matchesQuery(query, [p.code, p.vacancy?.code, p.title, p.job_id, p.media_job_id, p.category_name, p.vacancy?.title])), [rows, media, query]);
   const counts = useMemo(() => visibilityCounts(byMedia), [byMedia]);
   const shown = useMemo(() => filterPostings(byMedia, { view }), [byMedia, view]);
   const setFilter = (key, value) => {
@@ -113,6 +117,7 @@ export default function JobPostings() {
             {(data.media || []).map(m => <option key={m} value={m}>{m}</option>)}
           </select>
         </label>
+        <input type="search" className="jm-input jp-search" value={query} onChange={e => setQuery(e.target.value)} aria-label="求人を検索（管理番号・タイトル・求人ID）" placeholder="管理番号・タイトルで検索" />
       </div>
       {notice && <p className="jm-ok" role="status">{notice}</p>}
 
@@ -125,13 +130,15 @@ export default function JobPostings() {
           <span role="columnheader">公開状態</span>
           <span role="columnheader" className="jp-actions-head"><span className="jp-sr">操作</span></span>
         </div>
-        {shown.length === 0 && <p className="jp-empty">{view === "public" ? "公開中の求人はありません。" : "該当する求人はありません。"}{view === "public" && counts.all > 0 ? "「すべて」から登録済みの求人を確認できます。" : ""}</p>}
+        {shown.length === 0 && query.trim() && <p className="jp-empty">「{query.trim()}」に一致する求人はありません。</p>}
+        {shown.length === 0 && !query.trim() && <p className="jp-empty">{view === "public" ? "公開中の求人はありません。" : "該当する求人はありません。"}{view === "public" && counts.all > 0 ? "「すべて」から登録済みの求人を確認できます。" : ""}</p>}
         {shown.map(p => (
           <div className="jp-row" role="row" key={p.id}>
             <span role="cell" className="jp-title">
-              <Link to={`/jobs/${p.id}`} state={detailState.state} className="jp-title-link">{p.title}</Link>
+              <Link to={`/jobs/${p.id}`} state={detailState.state} className="jp-title-link">{p.code && <span className="nks-code">{p.code}</span>}{p.title}</Link>
+              {p.vacancy && <Link to={`/vacancies/${p.vacancy.id}`} className="jv-parent-link">募集案件：{p.vacancy.code && `${p.vacancy.code} `}{p.vacancy.title}</Link>}
               <span className="jp-sub">
-                <span>{p.category_name}</span>
+                <span title="旧・職種別分析で集計する職種">{p.category_name}</span>
                 <PostingFlags posting={p} analysisTo={analysisPath(p)} analysisState={{ postingFrom: location.pathname + location.search }}
                   onOpen={kind => navigate(`/jobs/${p.id}?open=${kind}`, detailState)} />
               </span>
@@ -151,7 +158,7 @@ export default function JobPostings() {
         ))}
       </div>
 
-      {dialog?.type === "new" && <NewPostingDialog categories={data.categories} media={data.media} onClose={() => setDialog(null)} onSaved={id => navigate(`/jobs/${id}`, detailState)}
+      {dialog?.type === "new" && <NewPostingDialog categories={data.categories} media={data.media} ext={data.revision_ext === true} onClose={() => setDialog(null)} onSaved={id => navigate(`/jobs/${id}`, detailState)}
         onCategoriesChanged={() => postingsApi.list().then(res => { if (res.ok) { setData(res.data); return res.data.categories; } return null; })} />}
       {dialog?.type === "visibility" && <VisibilityDialog posting={dialog.posting} onClose={() => setDialog(null)} onSaved={v => done(`「${dialog.posting.title}」を${VISIBILITY[v]}にしました。`)} />}
       {dialog?.type === "people" && <CandidatesModal posting={dialog.posting} kind={dialog.kind} onClose={() => setDialog(null)} />}

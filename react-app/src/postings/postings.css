@@ -8,6 +8,7 @@
 .jp-tab-unset .jm-dot { background: #fff4e0; color: #7a4a00; }
 .jp-media { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: var(--nks-muted); white-space: nowrap; }
 .jp-media select { height: 36px; min-width: 160px; }
+.jp-search.jm-input { width: 220px; min-height: 36px; height: 36px; font-size: 14px; }
 .jp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .jp-req { margin-left: 6px; font-size: 11px; font-weight: 700; color: var(--nks-red); }
 .jp-hint { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--nks-muted); }
@@ -162,6 +163,7 @@
 @media (max-width: 760px) {
   .jp-media { width: 100%; }
   .jp-media select { flex: 1; }
+  .jp-search.jm-input { width: 100%; }
   .jp-detail-head { grid-template-columns: 1fr; }
   .jp-detail-actions > .jm-btn, .jp-detail-actions > .jm-btn.is-small { flex: 1 1 auto; }
   .jp-facts { grid-template-columns: 1fr; gap: 2px; }
@@ -175,3 +177,6 @@
 /* 修正履歴の表：見出しは折り返さず、修正前・修正後の列は狭くなりすぎない（表は横スクロールで見る） */
 .jp-diff th { white-space: nowrap !important; }
 .jp-diff td { min-width: 8em; }
+/* 公開開始日のエラーは日付の下に出す */
+.jp-inline-date { flex-wrap: wrap; }
+.jp-inline-date .jm-field-error { flex-basis: 100%; }

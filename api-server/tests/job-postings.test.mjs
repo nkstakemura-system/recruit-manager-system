@@ -67,7 +67,7 @@ test("revision input keeps pasted full text, validates limits and URL, and diffs
 });
 
 test("visibility history yields the current state and public periods", () => {
-  assert.deepEqual(jp.visibilityState([]), { current: null, since: null, seq: 0, public_periods: [], first_public: null, last_private: null });
+  assert.deepEqual(jp.visibilityState([]), { current: null, since: null, seq: 0, public_periods: [], first_public: null, last_private: null, ended_on: null });
   const s = jp.visibilityState([
     { seq: 2, visibility: "private", effective_date: "2026-09-30" },
     { seq: 1, visibility: "public", effective_date: "2026-09-01" },
@@ -187,7 +187,7 @@ test("create posting: first version, optional visibility, duplicate check across
   assert.equal(row.revision_no, 1);
   assert.equal(row.visibility, "public");
   assert.equal(row.external_key, "id:J-1");
-  assert.deepEqual(view.counts, { public: 1, private: 0, unset: 1, all: 2 }); // ハローワークの求人は未設定（要設定）
+  assert.deepEqual(view.counts, { public: 1, private: 0, ended: 0, unset: 1, all: 2 }); // ハローワークの求人は未設定（要設定）
   await rejectsWith(service.createPosting(store, { category_id: sales, media: "インディード", job_id: "J-1", title: "重複" }, actor), 409, "duplicate");
   const air = await service.createPosting(store, { category_id: sales, media: "エアワーク", title: "架空：IDなし" }, actor);
   const airRow = (await service.overview(store)).postings.find(p => p.id === air.id);
@@ -223,7 +223,7 @@ test("visibility switch records before/after, date and reason; stale or repeated
   assert.equal(d.visibility.current, "private");
   assert.deepEqual(d.visibility.events.map(e => [e.seq, e.previous_visibility, e.visibility, e.reason]), [[2, "public", "private", "充足"], [1, null, "public", null]]);
   assert.deepEqual(d.visibility.public_periods, [{ start: "2026-09-01", end: today }]);
-  assert.deepEqual((await service.overview(store)).counts, { public: 1, private: 1, unset: 0, all: 2 });
+  assert.deepEqual((await service.overview(store)).counts, { public: 1, private: 1, ended: 0, unset: 0, all: 2 });
 });
 
 test("applications and hires per posting: unique candidates, archived kept, co-op excluded, decline removes from hires", async () => {

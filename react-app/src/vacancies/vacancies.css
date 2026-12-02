@@ -1,0 +1,184 @@
+/* 募集案件（第6弾）。既存の求人一覧・求人分析の部品（jm- / jp-）を使い、行は狭い幅で折り返す（文字の縦の折り返し・ボタンの欠けを防ぐ） */
+.jv-page .jp-top { flex-wrap: wrap; gap: 10px; }
+.jv-muted { color: var(--nks-muted); font-size: 12px; font-weight: 400; }
+.jv-note { display: block; color: var(--nks-muted); font-size: 12px; font-weight: 400; margin-top: 4px; line-height: 1.5; }
+.jv-list-rows { display: flex; flex-direction: column; border: 1px solid var(--nks-border); border-radius: 10px; background: #fff; margin-top: 12px; }
+.jv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 16px; border-top: 1px solid var(--nks-border); min-width: 0; }
+.jv-row:first-child { border-top: 0; }
+.jv-row-main { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.jv-row-main .jp-title-link { overflow-wrap: anywhere; font-weight: 700; }
+.jv-row .jp-sub { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.jv-row .jp-sub > * { white-space: nowrap; }
+.jv-row-num { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--nks-muted); white-space: nowrap; }
+.jv-row-num::before { content: attr(data-label); }
+.jv-row-vis { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.jv-row-act { flex: 0 0 auto; display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.jv-row-act .jm-btn { white-space: nowrap; }
+.jv-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.jv-status { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; border: 1px solid; }
+.jv-status.is-open { color: #146c43; border-color: #9fd3b6; background: #ecf8f1; }
+.jv-status.is-closed { color: #5b6473; border-color: #cfd6e0; background: #f2f4f7; }
+.jp-vis.is-ended { color: #5b6473; border-color: #cfd6e0; background: #eceff3; }
+.jv-parent-link { font-size: 12px; font-weight: 700; color: var(--nks-navy); text-decoration: underline; overflow-wrap: anywhere; display: inline-block; margin-bottom: 2px; }
+.jv-counts { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin: 4px 0 12px; font-size: 13px; }
+.jv-counts > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.jv-section { margin-top: 16px; padding: 16px; }
+.jv-section .jv-row { padding: 12px 0; }
+.jv-media + .jv-media { margin-top: 12px; }
+.jv-media-h { font-size: 14px; margin: 8px 0 4px; display: flex; gap: 8px; align-items: baseline; }
+.jv-list { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.jv-history summary { cursor: pointer; font-weight: 700; }
+
+/* モーダル内の選択欄は、長い選択肢があっても画面の幅に収める（選択欄が選択肢の幅まで広がって横にはみ出すのを防ぐ） */
+.jm-modal select.jm-input, .jm-modal .jm-block { max-width: 100%; min-width: 0; }
+.jm-modal select.jm-input { width: 100%; text-overflow: ellipsis; }
+
+/* 勤務地の候補 */
+.jv-loc { position: relative; display: block; }
+.jv-loc-list { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 2px); background: #fff; border: 1px solid var(--nks-border); border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 26, 61, .12); display: flex; flex-direction: column; max-height: 220px; overflow-y: auto; }
+.jv-loc-opt { text-align: left; background: #fff; border: 0; padding: 9px 12px; font-size: 14px; cursor: pointer; color: var(--nks-ink); }
+.jv-loc-opt:hover, .jv-loc-opt:focus { background: #edf3fb; }
+
+/* 掲載内容の入力 */
+.jv-url-row { display: flex; gap: 8px; align-items: center; }
+.jv-url-row .jm-input { flex: 1 1 auto; min-width: 0; }
+.jv-url-row .jm-btn { flex: 0 0 auto; white-space: nowrap; }
+.jv-tools { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 10px 0; }
+.jv-tools .jv-note { flex: 1 1 260px; margin: 0; }
+.jv-paste { border: 1px dashed #9bb4da; border-radius: 8px; padding: 10px; margin-bottom: 10px; background: #f7f9fc; }
+.jv-missing > input, .jv-missing > textarea, label.jv-missing .jm-input, label.jv-missing textarea { border-color: #e0a100; background: #fffaf0; }
+.jv-miss-note { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; color: #8a5a00; background: #fff1cc; border: 1px solid #f0c86a; white-space: nowrap; }
+.jv-miss-legend { font-size: 12px; color: #6b4a00; margin: 6px 0; }
+/* 確認表：値は左寄せで折り返す（原稿・URLなど長い値でも横にはみ出さない。共通の表の「折り返さない・右寄せ」を上書き） */
+.jv-confirm-table { width: 100%; table-layout: fixed; }
+.jv-confirm-table th { width: 11.5em; white-space: normal; vertical-align: top; }
+.jv-confirm-table td { text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; vertical-align: top; }
+.jv-confirm-table tr.jv-missing th { color: #8a5a00; }
+.jv-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.jv-relation { border: 1px solid var(--nks-border); border-radius: 8px; padding: 10px 12px; margin: 12px 0; display: flex; flex-direction: column; gap: 6px; }
+.jv-relation legend { font-size: 13px; font-weight: 700; padding: 0 4px; }
+.jv-rel-old { display: flex; flex-direction: column; gap: 6px; padding-left: 22px; }
+.jv-rel-old .jm-check, .jv-relation .jm-check { align-items: flex-start; overflow-wrap: anywhere; }
+.jv-rel-reason { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.jv-confirm { font-weight: 700; color: var(--nks-ink); }
+.jv-close-q { font-weight: 700; }
+.jv-cands { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; align-items: center; }
+.jv-cand { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 12px; border: 1px solid var(--nks-border); border-radius: 8px; background: #fff; cursor: pointer; text-align: left; max-width: 100%; }
+.jv-cand small { color: var(--nks-muted); }
+.jv-cand.is-on { border-color: var(--nks-navy); background: #edf3fb; }
+
+/* CSV取込の登録先・エラー */
+.jv-target { border: 1px solid var(--nks-border); border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: #f9fbfe; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.jv-target p { margin: 0; overflow-wrap: anywhere; }
+.jv-target-body { padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
+.jv-csv-problem { border: 1px solid #f1b8b8; background: #fff5f5; border-radius: 8px; padding: 10px 12px; margin: 8px 0; font-size: 13px; color: #7a1d1d; }
+.jv-csv-problem p { margin: 4px 0; overflow-wrap: anywhere; }
+.jv-csv-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.jv-code { display: inline-block; padding: 1px 8px; border-radius: 4px; background: #7a1d1d; color: #fff; font-weight: 700; font-size: 12px; white-space: nowrap; }
+.jv-csv-line span { display: inline-block; min-width: 3em; font-weight: 700; margin-right: 6px; }
+.jv-csv-admin summary { cursor: pointer; font-size: 12px; }
+
+/* 求人分析（募集案件別） */
+/* 求人分析の入口：左メニューの横で残りの幅・高さを使い、内側の .jm-page がスクロール領域になる（従来の求人分析と同じ） */
+.jv-home { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; height: 100vh; }
+.jv-home > .jm-page { flex: 1 1 auto; min-height: 0; }
+.jv-home-tabs { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 6px clamp(14px, 2vw, 28px) 0; background: #fff; border-bottom: 2px solid var(--nks-border); }
+/* 求人分析の表示切替（職種のタブ .jm-tab とは別の部品） */
+.jv-htab { flex: none; display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border: 0; border-bottom: 3px solid transparent; margin-bottom: -2px; background: none;
+  color: var(--nks-muted); font-size: 15px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.jv-htab:hover { color: var(--nks-navy); }
+.jv-htab.is-on { color: var(--nks-navy); border-bottom-color: var(--nks-navy); }
+.jv-drill { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--nks-border); border-radius: 10px; padding: 12px 14px; background: #fff; margin: 8px 0; }
+.jv-drill-step { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.jv-drill-step > span:first-child { flex: 0 0 5em; font-size: 12px; font-weight: 700; color: var(--nks-muted); }
+.jv-drill-step select { flex: 1 1 240px; min-width: 0; max-width: 100%; }
+.jv-pills { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 240px; min-width: 0; }
+.jv-pill { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 5px 12px; border: 1px solid var(--nks-border); border-radius: 999px; background: #fff;
+  font-size: 13px; font-weight: 700; color: var(--nks-ink); cursor: pointer; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.jv-pill small { font-size: 11px; font-weight: 400; color: var(--nks-muted); }
+.jv-pill.is-on { border-color: var(--nks-navy); background: var(--nks-navy); color: #fff; }
+.jv-pill.is-on small { color: #dbe6f6; }
+.jv-pill:disabled { opacity: .55; cursor: default; }
+.jv-chart { margin: 10px 0; border: 1px solid var(--nks-border); border-radius: 10px; background: #fff; padding: 10px; }
+.jv-chart svg { width: 100%; height: auto; display: block; }
+.jv-bar { fill: #9bb4da; }
+.jv-bar.is-changed { fill: #f0c86a; }
+.jv-bar.is-partial { opacity: .55; }
+.jv-axis { font-size: 12px; fill: #64748b; }
+.jv-axis.is-alert { fill: #c0392b; font-weight: 700; }
+.jv-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--nks-muted); margin-top: 6px; }
+.jv-legend > span, .jv-marker-list li { display: inline-flex; align-items: center; gap: 6px; }
+.jv-sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; background: #9bb4da; }
+.jv-sw.is-changed { background: #f0c86a; }
+.jv-line { display: inline-block; width: 3px; height: 14px; border-radius: 1px; }
+.jv-marker-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
+.jv-month-table th[scope="row"] { white-space: nowrap; }
+.jv-month-table td, .jv-month-table th { vertical-align: top; }
+.jv-change { display: block; font-size: 11px; color: var(--nks-muted); white-space: nowrap; }
+.jv-compare { margin-top: 12px; padding: 14px; }
+
+/* ---------- 求人原稿の入力（URL → タイトル・媒体・求人ID → 原稿全文 → 解析 → 項目ごとの確認） ---------- */
+.jm-modal.is-xl { width: min(1080px, 100%); }
+.jv-ms { display: grid; gap: 14px; margin-bottom: 12px; min-width: 0; }
+.jv-ms-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.jv-ms-head label, .jv-ms-ids label { display: grid; gap: 4px; align-content: start; font-size: 13px; font-weight: 700; color: var(--nks-ink); min-width: 0; }
+.jv-ms-title { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.jv-ms-head .jv-ms-label { display: flex; }
+/* 項目名・状態の行の下に入力欄（入力欄は常に全幅） */
+.jv-ms label.jv-ms-control { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 13px; font-weight: 700; color: var(--nks-ink); min-width: 0; }
+.jv-ms label.jv-ms-control > .jm-input, .jv-ms label.jv-ms-control > textarea { flex: 1 1 100%; width: 100%; min-width: 0; }
+.jv-ms label.jv-ms-control .jv-muted { font-weight: 400; font-size: 12px; }
+.jv-ms-ids { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
+.jv-ms-label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 13px; font-weight: 700; color: var(--nks-ink); }
+.jv-ms-label .jv-muted { font-weight: 400; font-size: 12px; }
+.jv-ms-body { display: grid; gap: 6px; min-width: 0; }
+.jv-ms-body .jp-body-input { min-height: 240px; }
+.jv-ms-parse { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.jv-ms-results { border-top: 1px solid #e6ebf2; padding-top: 10px; min-width: 0; }
+.jv-ms-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--nks-ink); margin-bottom: 8px; }
+.jv-ms-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+.jv-ms-field { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.jv-ms-field.is-wide { grid-column: 1 / -1; }
+.jv-ms-field textarea { resize: vertical; line-height: 1.6; }
+.jv-ms-field.is-missing .jm-input, .jv-ms-title.is-missing .jm-input { border-color: #e0a100; background: #fffaf0; }
+.jv-ms-field.is-review .jm-input, .jv-ms-title.is-review .jm-input { border-color: #c5221f; background: #fff6f5; }
+.jv-ms-field.is-auto .jm-input, .jv-ms-title.is-auto .jm-input { border-color: #8fb0e6; }
+.jv-st { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; line-height: 18px; white-space: nowrap; border: 1px solid; }
+.jv-st.is-auto { color: #1a4d99; background: #eaf1fd; border-color: #a9c3ef; }
+.jv-st.is-edited { color: #2f5f2f; background: #eef7ee; border-color: #a8d0a8; }
+.jv-st.is-missing { color: #8a5a00; background: #fff1cc; border-color: #f0c86a; }
+.jv-st.is-review { color: #a1170f; background: #fde8e6; border-color: #f0a39d; }
+.jv-ms-msg { display: block; font-size: 12px; font-weight: 400; line-height: 1.5; margin: 0; }
+.jv-ms-msg.is-review { color: #a1170f; }
+.jv-ms-msg.is-ok { color: #1a4d99; }
+.jv-ms-conflict { display: grid; gap: 4px; padding: 8px; border: 1px dashed #f0a39d; border-radius: 6px; background: #fffafa; font-size: 12px; font-weight: 400; }
+.jv-ms-conflict-act { display: flex; flex-wrap: wrap; gap: 6px; }
+.jv-confirm-table tr.jv-review th { color: #a1170f; }
+.jv-body-preview summary { cursor: pointer; }
+.jv-body-preview .jv-pre { max-height: 320px; overflow: auto; margin-top: 6px; padding: 8px; background: #f7f9fc; border-radius: 6px; }
+
+@media (max-width: 760px) {
+  /* 狭い幅ではタブを折り返して全部を表示する（横スクロールの先に隠さない）。求人一覧のタブも同じ */
+  .jv-page .jm-tabs, .jp-page .jp-tabs { flex-wrap: wrap; overflow-x: visible; row-gap: 2px; }
+  .jv-row { padding: 12px; }
+  .jv-row-main { flex-basis: 100%; }
+  .jv-row-act { margin-left: 0; }
+  .jv-drill-step > span:first-child { flex-basis: 100%; }
+  .jv-url-row { flex-wrap: wrap; }
+  .jv-url-row .jm-btn { width: 100%; }
+  .jv-ms-ids, .jv-ms-grid { grid-template-columns: minmax(0, 1fr); }
+  .jv-ms-body .jp-body-input { min-height: 200px; }
+}
+@media (max-width: 600px) {
+  /* 確認表は項目名の下に値を並べる（値の列を狭くしない） */
+  .jv-confirm-table, .jv-confirm-table tbody, .jv-confirm-table tr, .jv-confirm-table th, .jv-confirm-table td { display: block; width: auto; }
+  .jv-confirm-table th { border-bottom: 0; padding-bottom: 0; }
+}
+
+/* 社内管理番号・検索（第6弾の追加） */
+.jv-search { margin: 10px 0 4px; max-width: 360px; }
+.jv-search .jm-input { min-height: 36px; height: 36px; font-size: 14px; }
+.jm-h2 .jv-code-h { font-size: 12px; vertical-align: 3px; }
+.jv-auto.jm-chip { box-sizing: border-box; height: 18px; font-size: 11px; line-height: 16px; padding: 0 6px; min-height: 0; }
+.jv-vacancy-form .jv-loc .jv-note { margin-top: 2px; }

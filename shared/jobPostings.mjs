@@ -72,18 +72,28 @@ export function mediaOptions(postings = []) {
 }
 
 // ---------- 求人内容（版） ----------
+// ext：migration 006 で追加した詳細項目（列が無い間は保存できないため、画面に出さない）。
+// 勤務地は郵便番号・住所・アクセスを複数行で保存できる（第6弾。1行の値は従来どおり）
 export const REVISION_FIELDS = [
   { key: "title", label: "求人タイトル", max: 200, required: true },
   { key: "body", label: "求人内容（全文）", max: 20000, multiline: true },
   { key: "url", label: "求人URL", max: 2000 },
-  { key: "location", label: "勤務地", max: 200 },
+  { key: "media_job_id", label: "求人ID（URL）", max: 100, ext: true },
+  { key: "location", label: "勤務地", max: 200, multiline: true },
   { key: "employment_type", label: "雇用形態", max: 50 },
+  { key: "job_description", label: "仕事内容", max: 8000, multiline: true, ext: true },
   { key: "salary", label: "給与条件", max: 1000, multiline: true },
+  { key: "fixed_overtime", label: "固定残業代", max: 1000, multiline: true, ext: true },
   { key: "work_hours", label: "勤務時間", max: 1000, multiline: true },
+  { key: "break_time", label: "休憩時間", max: 200, ext: true },
   { key: "holidays", label: "休日", max: 1000, multiline: true },
+  { key: "requirements", label: "応募条件・必要資格", max: 4000, multiline: true, ext: true },
+  { key: "benefits", label: "待遇・福利厚生", max: 4000, multiline: true, ext: true },
   { key: "other_conditions", label: "その他の条件", max: 4000, multiline: true },
   { key: "contact_person", label: "求人担当者", max: 100 },
 ];
+export const REVISION_EXT_KEYS = REVISION_FIELDS.filter(f => f.ext).map(f => f.key);
+export const revisionFieldsFor = ext => REVISION_FIELDS.filter(f => ext || !f.ext);
 export const CHANGE_LIMITS = { change_summary: 500, change_reason: 500, reason: 500, job_id: 200 };
 
 // 求人IDの照合キー：CSV取込（shared/jobMarketing.mjs の postingOf）と同じく前後の空白だけ除く（全角・半角は変換しない）
@@ -125,7 +135,8 @@ export function revisionDiff(prev, next) {
 export const sameContent = (a, b) => revisionDiff(a, b).length === 0;
 
 // ---------- 公開／非公開 ----------
-export const VISIBILITY = { public: "公開中", private: "非公開" };
+// ended（終了・アーカイブ）は第6弾で追加。NKS内部の状態で、外部媒体の掲載・停止とは無関係
+export const VISIBILITY = { public: "公開中", private: "非公開", ended: "終了・アーカイブ" };
 export const visibilityLabel = v => VISIBILITY[v] || "要設定";
 
 // events: その求人の切替履歴（seq 順）。現在の状態・公開期間（開始日〜非公開日）を返す
@@ -144,19 +155,24 @@ export function visibilityState(events = []) {
     public_periods: periods,
     first_public: periods.length ? periods[0].start : null,
     last_private: [...list].reverse().find(e => e.visibility === "private")?.effective_date ?? null,
+    ended_on: last?.visibility === "ended" ? last.effective_date : null,
   };
 }
 
+const DATE_LABEL = { public: "公開開始日", private: "非公開日", ended: "終了日" };
 export function validateVisibility(body, { current, since, today }) {
   const b = body && typeof body === "object" ? body : {};
-  if (!["public", "private"].includes(b.visibility)) throw postingError(400, "公開状態が正しくありません");
+  if (!["public", "private", "ended"].includes(b.visibility)) throw postingError(400, "公開状態が正しくありません");
   if (b.visibility === current) throw postingError(409, `この求人は既に「${VISIBILITY[current]}」です。画面を読み込み直してください`, { code: "stale" });
   const date = b.effective_date == null || b.effective_date === "" ? today : b.effective_date;
-  if (!isDate(date)) throw postingError(400, `${b.visibility === "public" ? "公開開始日" : "非公開日"}は西暦4桁の正しい日付で入力してください`);
-  if (date > today) throw postingError(400, `${b.visibility === "public" ? "公開開始日" : "非公開日"}は本日以前の日付を入力してください`);
+  if (!isDate(date)) throw postingError(400, `${DATE_LABEL[b.visibility]}は西暦4桁の正しい日付で入力してください`);
+  if (date > today) throw postingError(400, `${DATE_LABEL[b.visibility]}は本日以前の日付を入力してください`);
   if (since && date < since) throw postingError(400, `日付は直前の切替日（${since}）以降を入力してください`);
   const reason = b.reason == null ? "" : String(b.reason).trim();
   if (reason.length > CHANGE_LIMITS.reason) throw postingError(400, `理由は${CHANGE_LIMITS.reason}文字以内で入力してください`);
+  // 終了・アーカイブした掲載回の再開は、確認と理由を必須にする（勝手に再公開しない）
+  if (current === "ended" && (b.confirm_reopen !== true || !reason))
+    throw postingError(400, "終了・アーカイブした掲載回を再開するには、確認と理由の入力が必要です", { code: "confirm_required" });
   return { visibility: b.visibility, effective_date: date, reason: reason || null };
 }
 
@@ -216,6 +232,7 @@ export function visibilityCounts(rows) {
   return {
     public: rows.filter(p => p.visibility === "public").length,
     private: rows.filter(p => p.visibility === "private").length,
+    ended: rows.filter(p => p.visibility === "ended").length,
     unset: rows.filter(p => p.visibility == null).length,
     all: rows.length,
   };

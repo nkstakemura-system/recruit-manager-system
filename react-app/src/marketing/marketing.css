@@ -220,6 +220,20 @@
 .jm-form-grid input, .jm-form-grid select, .jm-block textarea, .jm-input, .jm-fold textarea {
   width: 100%; min-height: 40px; padding: 7px 10px; border: 1px solid var(--nks-border); border-radius: 8px; background: #fff; font-size: 15px; font-weight: 400; color: var(--nks-ink);
 }
+/* 入力欄の共通部品（Field）：項目名は1行・高さ固定。入力欄の高さ・余白を統一し、エラーは該当欄の直下にだけ出す（他の欄・ボタンに重ならない） */
+.jm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.jm-field.is-span { grid-column: 1 / -1; }
+.jm-field-name { display: flex; align-items: center; gap: 6px; height: 20px; line-height: 20px; font-size: 13px; font-weight: 700; color: var(--nks-ink); white-space: nowrap; }
+.jm-form-grid .jm-field-name label, .jm-field-name label { display: inline; font: inherit; color: inherit; }
+.jm-field-aside { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 400; color: var(--nks-muted); }
+.jm-field > .jm-input:not(textarea), .jm-field > select.jm-input, .jm-field .jv-loc > .jm-input { height: 40px; }
+.jm-field.is-error .jm-input, .jm-field.is-error .jm-seg label { border-color: var(--nks-red); }
+.jm-field-error { display: block; color: var(--nks-red); font-size: 12px; font-weight: 700; line-height: 1.5; }
+/* ラベルの中で項目名と状態（未取得・？）を同じ行に置く（ラベルが grid でも行が分かれない） */
+.jm-label-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-height: 20px; line-height: 20px; }
+/* ラベルに付けた is-error（掲載媒体など）：入力欄の枠を赤くする */
+label.is-error > .jm-input, label.is-error > select { border-color: var(--nks-red); }
+.jm-field-note { display: block; color: var(--nks-muted); font-size: 12px; font-weight: 400; line-height: 1.5; }
 .jm-form-grid select.is-required { border-color: var(--nks-navy); box-shadow: 0 0 0 2px #dfe7f3; }
 .jm-seg { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .jm-seg label { display: inline-flex; align-items: center; min-height: 38px; padding: 0 16px; border: 1px solid var(--nks-border); border-radius: 8px; font-size: 14px; font-weight: 700; color: var(--nks-navy); cursor: pointer; white-space: nowrap; background: #fff; }

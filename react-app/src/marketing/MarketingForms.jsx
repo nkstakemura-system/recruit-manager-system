@@ -10,7 +10,7 @@ export const MAX_DATE = "9999-12-31";
 
 // Esc・閉じるボタンで閉じるダイアログ
 // escape=false：上に別のダイアログを開いている間は Esc で閉じない（重ねて開いたダイアログだけを閉じる）
-export function Modal({ title, onClose, children, wide, escape = true }) {
+export function Modal({ title, onClose, children, wide, size = "", escape = true }) {
   const closeRef = useRef(null);
   useEffect(() => {
     closeRef.current?.focus();
@@ -20,13 +20,30 @@ export function Modal({ title, onClose, children, wide, escape = true }) {
   }, [onClose, escape]);
   return (
     <div className="jm-backdrop">
-      <div className={`jm-modal${wide ? " is-wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`jm-modal${wide ? " is-wide" : ""}${size ? ` is-${size}` : ""}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="jm-modal-head">
           <strong>{title}</strong>
           <button ref={closeRef} type="button" className="jm-close" aria-label="閉じる" onClick={onClose}>×</button>
         </div>
         <div className="jm-modal-body">{children}</div>
       </div>
+    </div>
+  );
+}
+
+// 入力欄の共通部品：項目名（1行・高さ固定）→ 入力欄 → その欄のエラー（あるときだけ）。
+// 2列に並べても、左右の項目名・入力欄の上端がそろう（「必須」などの文字で入力欄が下がらない）。必須の判定は保存時に行い、エラーは該当欄の直下に出す
+export function Field({ label, htmlFor, error, span = false, tip = "", aside = null, note = null, className = "", children }) {
+  return (
+    <div className={`jm-field${span ? " is-span" : ""}${error ? " is-error" : ""}${className ? ` ${className}` : ""}`}>
+      <span className="jm-field-name">
+        {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span>{label}</span>}
+        {tip && <Tip text={tip} label={label} />}
+        {aside && <span className="jm-field-aside">{aside}</span>}
+      </span>
+      {children}
+      {note}
+      {error && <small className="jm-field-error" role="alert" id={htmlFor ? `${htmlFor}-error` : undefined}>{error}</small>}
     </div>
   );
 }

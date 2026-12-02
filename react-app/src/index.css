@@ -40,6 +40,8 @@ input:disabled, select:disabled, textarea:disabled { background: #edf1f6 !import
 .nks-static-value { display:flex; flex-wrap:wrap; gap:12px; align-items:center; min-height:32px; font-size:14px; }
 .nks-static-value strong { border:1px solid var(--nks-border); padding:5px 10px; border-radius:6px; background:#fff; }
 .nks-inline-note { font-size:12px; color:var(--nks-muted); margin-top:6px; }
+/* 社内管理番号（省26001・省26001-B）。強調しすぎない小さめの表示 */
+.nks-code { display:inline-block; margin-right:6px; padding:0 5px; border:1px solid var(--nks-border); border-radius:4px; font-size:11px; font-weight:600; line-height:1.6; color:var(--nks-muted); background:#f7f9fb; white-space:nowrap; font-variant-numeric:tabular-nums; vertical-align:1px; }
 .nks-secondary-fields { background:#f7f9fc; border:1px solid var(--nks-border); border-radius:10px; padding:14px 16px 2px; margin-bottom:18px; }
 .nks-secondary-title { font-weight:700; font-size:13px; margin-bottom:10px; }
 .nks-secondary-title span { color:var(--nks-muted); font-weight:400; }

@@ -11,6 +11,80 @@ import {
 } from "../../../shared/jobMarketing.mjs";
 import { ConflictResolver, MIN_DATE, MAX_DATE, Modal, Segmented, Tip } from "./MarketingForms";
 import { marketingApi, sha256Hex, errorText } from "./marketingApi";
+import { SUCCESSION_MODES, csvErrorOf } from "../../../shared/jobVacancies.mjs";
+import { VISIBILITY, mediaKey } from "../../../shared/jobPostings.mjs";
+import { vacanciesApi } from "../vacancies/vacanciesApi";
+
+// CSV取込の問題の表示（第6弾）：コード・日本語の原因・対処方法・管理者向けの詳細（対象の記録・求人のID）
+export function CsvProblem({ problem }) {
+  if (!problem) return null;
+  const e = csvErrorOf(problem);
+  return (
+    <div className="jv-csv-problem" role="alert">
+      <p className="jv-csv-head">{e.code && <span className="jv-code">{e.code}</span>}<b>{e.title}</b></p>
+      {e.message && <p>{e.message}</p>}
+      {e.cause && <p className="jv-csv-line"><span>原因</span>{e.cause}</p>}
+      {e.action && <p className="jv-csv-line"><span>対処</span>{e.action}</p>}
+      {(e.admin || e.details.length > 0) && (
+        <details className="jv-csv-admin"><summary>管理者向けの詳細</summary>
+          {e.details.length > 0 && <p>関連する記録：{e.details.join("、")}</p>}
+          {e.admin && <p>確認する項目：{e.admin}</p>}
+        </details>
+      )}
+    </div>
+  );
+}
+
+// JobsCampaigns の登録先（第6弾）：参照番号が一致する掲載回はその掲載回（所属の募集案件を表示）。
+// 一致しない場合は、新しい掲載回として募集案件を選ぶ（旧掲載の扱い A／B）か、募集案件を指定しない（従来どおり職種で登録し、後で移行）
+function JobsTarget({ known, s, vinfo, categories, onChange }) {
+  if (!vinfo.ready) return null;
+  const vacancyOf = pid => vinfo.vacancies.find(v => v.id === vinfo.postings.find(p => p.id === String(pid))?.vacancy_id) || null;
+  if (known) {
+    const parent = vacancyOf(known.id);
+    return (
+      <div className="jv-target">
+        <span className="jm-field-label">登録先の掲載回</span>
+        <p>{known.code ? `${known.code}（求人#${known.id}）` : `求人#${known.id}`}{known.job_id ? `（求人ID ${known.job_id}）` : ""}：参照番号が一致する掲載回に登録します。</p>
+        <p className="jv-muted">募集案件：{parent ? `${parent.code} ${parent.title}` : "未所属（移行画面で所属させてください）"}・媒体：{mediaKey(known.media)}</p>
+      </div>
+    );
+  }
+  const open = vinfo.vacancies.filter(v => v.status === "open");
+  const chosen = vinfo.vacancies.find(v => v.id === s.vacancy_id);
+  const openPostings = chosen ? vinfo.postings.filter(p => p.vacancy_id === chosen.id && p.visibility !== "ended") : [];
+  const catName = id => categories.find(c => String(c.id) === String(id))?.name || "";
+  return (
+    <div className="jv-target">
+      <span className="jm-field-label">登録先<Tip text="CSVの参照番号と一致する掲載回がありません。求人IDが変わった掲載は、同じ募集案件の新しい掲載回として登録できます。" /></span>
+      <label className="jm-check"><input type="radio" checked={s.target_mode === "new_vacancy"} onChange={() => onChange({ target_mode: "new_vacancy" })} />新しい掲載回として登録（募集案件を選ぶ）</label>
+      {s.target_mode === "new_vacancy" && (
+        <div className="jv-target-body">
+          <select className="jm-input" value={s.vacancy_id} aria-label="登録先の募集案件" onChange={e => { const v = vinfo.vacancies.find(x => x.id === e.target.value);
+            onChange({ vacancy_id: e.target.value, category_id: v ? String(v.category_id) : s.category_id, category_from: v ? "vacancy" : null, rel_mode: "", rel_old: v ? vinfo.postings.filter(p => p.vacancy_id === v.id && p.visibility !== "ended").map(p => p.id) : [], rel_confirm: false }); }}>
+            <option value="">募集案件を選択してください</option>
+            {open.map(v => <option key={v.id} value={v.id}>{v.code} {v.title}{v.location ? `（${v.location}）` : ""}</option>)}
+          </select>
+          {chosen && <small className="jv-note">職種は募集案件の「{catName(chosen.category_id)}」で登録します。</small>}
+          {openPostings.length > 0 && (
+            <fieldset className="jv-relation">
+              <legend>この募集案件の掲載中の掲載回の扱い</legend>
+              {Object.entries(SUCCESSION_MODES).map(([k, l]) => <label key={k} className="jm-check"><input type="radio" checked={s.rel_mode === k} onChange={() => onChange({ rel_mode: k, rel_confirm: false })} />{k === "replace" ? "A：" : "B："}{l}</label>)}
+              {s.rel_mode === "replace" && (
+                <div className="jv-rel-old">
+                  {openPostings.map(p => <label key={p.id} className="jm-check"><input type="checkbox" checked={s.rel_old.includes(p.id)} onChange={e => onChange({ rel_confirm: false, rel_old: e.target.checked ? [...s.rel_old, p.id] : s.rel_old.filter(x => x !== p.id) })} />
+                    {p.code && <span className="nks-code">{p.code}</span>}{mediaKey(p.media)}：{p.title}{p.job_id ? `（${p.job_id}）` : ""}<span className={`jp-vis is-${p.visibility || "unset"}`}>{p.visibility ? VISIBILITY[p.visibility] : "要設定"}</span></label>)}
+                  <label className="jm-check jv-confirm"><input type="checkbox" checked={s.rel_confirm} onChange={e => onChange({ rel_confirm: e.target.checked })} />選択した旧掲載をNKS内部で終了します（外部サイトの掲載は停止しません）</label>
+                </div>
+              )}
+            </fieldset>
+          )}
+        </div>
+      )}
+      <label className="jm-check"><input type="radio" checked={s.target_mode === "none"} onChange={() => onChange({ target_mode: "none", vacancy_id: "", category_from: s.category_from === "vacancy" ? null : s.category_from })} />募集案件を指定しない（従来どおり職種で登録し、後で移行画面で所属させる）</label>
+    </div>
+  );
+}
 
 const noResolve = () => ({ replace_ids: [], allow_overlap: false, overlap_reason: "" });
 const planOptions = Object.entries(PLAN_TYPES);
@@ -131,6 +205,13 @@ export default function CsvImport({ categories, records, postings = [], planEven
   const [busy, setBusy] = useState(false);
   const inputRef = useRef(null);
   const planAt = useMemo(() => planResolver(planEvents), [planEvents]);
+  // 募集案件（第6弾）：テーブルが有る場合だけ、登録先の掲載回・募集案件を扱う
+  const [vinfo, setVinfo] = useState({ ready: false, vacancies: [], postings: [] });
+  useEffect(() => {
+    let alive = true;
+    vacanciesApi.list().then(res => { if (alive && res.ok && res.data?.ready) setVinfo({ ready: true, vacancies: res.data.vacancies, postings: res.data.postings }); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   const postingIdOf = (g, categoryId) => {
     const p = postingOf(g);
@@ -146,7 +227,7 @@ export default function CsvImport({ categories, records, postings = [], planEven
     const { text, encoding } = decodeCsv(new Uint8Array(buffer));
     const rows = parseCsv(text);
     const format = detectFormat(rows);
-    if (!format) { setError("CSVの形式を判定できませんでした。Indeedのレポート（日付・表示回数・クリック数の列、または参照番号・表示回数・クリック数の列）か、旧管理表（表示の行と集計期間の列）を選んでください。"); return; }
+    if (!format) { setError("CSV-E011：CSVの形式を判定できませんでした。Indeedのレポート（日付・表示回数・クリック数の列、または参照番号・表示回数・クリック数の列）か、旧管理表（表示の行と集計期間の列）を選んでください。"); return; }
     const hash = await sha256Hex(buffer);
     const raw = rows.filter(r => r.some(c => String(c).trim())).slice(0, PREVIEW_ROWS + 1);
     if (format === "indeed_jobs") {
@@ -160,6 +241,8 @@ export default function CsvImport({ categories, records, postings = [], planEven
         return {
           include: !pj.blocked, category_id: known ? String(known.category_id) : "", category_from: known ? "posting" : null,
           period_start: start, period_end: end, period_confirmed: false, posting_start: "", note: "", picks: {}, ...plan,
+          // 登録先（第6弾）。参照番号が一致する掲載回が無い求人は、新しい掲載回として募集案件を選ぶ（既定）か、指定しない
+          target_mode: "new_vacancy", vacancy_id: "", rel_mode: "", rel_old: [], rel_confirm: false, confirm_reregister: false, allow_ended: false,
         };
       }));
       setFile({ name: f.name, hash, encoding, format, parsed, rows: rows.length - 1, raw: null });
@@ -219,7 +302,7 @@ export default function CsvImport({ categories, records, postings = [], planEven
       const next = {
         ...s, ...patch,
         ...(periodChanged ? { period_confirmed: false } : {}),
-        ...(patch.category_id !== undefined ? { category_from: null } : {}),
+        ...(patch.category_id !== undefined ? { category_from: patch.category_from ?? null } : {}),
         ...(patch.plan_type !== undefined ? { plan_from: null } : {}),
         ...(scopeChanged ? { picks: {} } : {}),
       };
@@ -314,6 +397,17 @@ export default function CsvImport({ categories, records, postings = [], planEven
         if (s.posting_start && !isDate(s.posting_start)) issues.push(`${name}：掲載開始日は正しい日付で入力してください`);
         else if (s.posting_start && isDate(s.period_end) && s.posting_start > s.period_end) issues.push(`${name}：掲載開始日が集計期間の終了日より後です`);
         if (pj.totals.cost != null && pj.currency && pj.currency.toUpperCase() !== "JPY") issues.push(`${name}：通貨が円以外（${pj.currency}）の費用は取り込めません`);
+        // 登録先（第6弾）
+        const known = vinfo.ready ? knownPosting(pj) : null;
+        let target = null;
+        if (vinfo.ready && known) target = { posting_id: known.id, confirm_reregister: s.confirm_reregister, allow_ended: s.allow_ended };
+        else if (vinfo.ready && s.target_mode === "new_vacancy") {
+          if (!s.vacancy_id) issues.push(`${name}：登録先の募集案件を選択してください（指定しない場合は「募集案件を指定しない」を選んでください）`);
+          const openCount = vinfo.postings.filter(x => x.vacancy_id === s.vacancy_id && x.visibility !== "ended").length;
+          if (s.vacancy_id && openCount && !s.rel_mode) issues.push(`${name}：掲載中の掲載回の扱い（A：終了して新しく掲載／B：同時に掲載）を選択してください`);
+          if (s.rel_mode === "replace" && (!s.rel_old.length || !s.rel_confirm)) issues.push(`${name}：終了する旧掲載を選び、NKS内部で終了してよいか確認してください`);
+          target = { vacancy_id: s.vacancy_id, relation: openCount ? { mode: s.rel_mode, old_posting_ids: s.rel_old, confirm_end: s.rel_confirm } : null, decided_on: s.period_start };
+        }
         const plan = plans[i] || { replaceIds: [], kept: [], scopeConfirmed: false };
         const rec = jobsPostingRecord(pj, {
           categoryId: s.category_id, periodStart: s.period_start, periodEnd: s.period_end, planType: s.plan_type, postingStart: s.posting_start,
@@ -322,6 +416,7 @@ export default function CsvImport({ categories, records, postings = [], planEven
         entries.push({
           ...rec, replace_ids: plan.replaceIds, allow_overlap: plan.kept.length > 0,
           overlap_reason: plan.kept.length ? `上書き時に置き換えずに残した記録（${plan.kept.map(id => "#" + id).join("、")}）` : "",
+          ...(target ? { target } : {}),
         });
         rowsOfEntry.push(i);
       });
@@ -405,7 +500,7 @@ export default function CsvImport({ categories, records, postings = [], planEven
     setBusy(false);
     if (res.ok) { onDone(res.data); return; }
     if (res.status === 409) setCheck({ key, problems: res.data?.problems || [], error: "" });
-    setError(errorText(res, "取り込めませんでした"));
+    setError(`${res.data?.csv_code ? res.data.csv_code + "：" : ""}${errorText(res, "取り込めませんでした")}`);
   }
 
   const onDrop = e => {
@@ -485,11 +580,13 @@ export default function CsvImport({ categories, records, postings = [], planEven
               {pj.blocked && <span className="jm-chip is-alert">取り込めません</span>}
               {alreadyOf(pj, s) && <span className="jm-chip is-ok">このCSVで登録済み（変更なし）</span>}
             </header>
+            {!pj.blocked && <JobsTarget known={knownPosting(pj)} s={s} vinfo={vinfo} categories={categories} onChange={patch => updateJob(i, patch)} />}
             {!pj.blocked && (
               <div className="jm-jobs-keys">
                 <label><span>対象職種<span className="jm-req">必須</span></span>
                   <CategorySelect categories={categories} value={s.category_id} label="対象職種" onChange={v => updateJob(i, { category_id: v })} />
                   {s.category_from === "posting" && <small className="jm-sub">登録済みの求人のため同じ職種</small>}
+                  {s.category_from === "vacancy" && <small className="jm-sub">登録先の募集案件の職種</small>}
                   {!s.category_id && <Suggest category={hint} from="求人名・勤務地" onPick={v => updateJob(i, { category_id: v })} />}
                 </label>
                 <label><span>対象期間{fullMonth ? <span className="jm-chip is-ok">月間合計</span> : isDate(s.period_start) && isDate(s.period_end) ? <span className="jm-chip is-warn">月の途中</span> : null}</span>
@@ -528,7 +625,9 @@ export default function CsvImport({ categories, records, postings = [], planEven
               )}
               {!pj.blocked && <textarea className="jm-input" rows={2} maxLength={4000} placeholder="改善メモ（任意）" value={s.note} onChange={e => updateJob(i, { note: e.target.value })} />}
             </details>
-            {prob && <p className="jm-error">{prob.message}</p>}
+            <CsvProblem problem={prob} />
+            {prob?.code === "voided_reregister" && <label className="jm-check jv-confirm"><input type="checkbox" checked={s.confirm_reregister} onChange={e => updateJob(i, { confirm_reregister: e.target.checked })} />取消済みの実績の再登録を確認しました（取消の理由を確認済み）</label>}
+            {prob?.code === "posting_ended" && <label className="jm-check jv-confirm"><input type="checkbox" checked={s.allow_ended} onChange={e => updateJob(i, { allow_ended: e.target.checked })} />終了・アーカイブ後の期間であることを確認しました（この掲載回に登録します）</label>}
           </section>
         );
       })}
@@ -570,7 +669,7 @@ export default function CsvImport({ categories, records, postings = [], planEven
               <summary>改善メモを追加</summary>
               <textarea className="jm-input" rows={2} maxLength={4000} value={s.note} onChange={e => updateGroup(i, { note: e.target.value })} />
             </details>
-            {prob && !prob.conflicts && <p className="jm-error">{prob.message}</p>}
+            {prob && <CsvProblem problem={prob} />}
             <ConflictResolver problem={prob} records={records} value={resolves[i] || noResolve()} onChange={v => changeResolve(i, v)} />
           </section>
         );
@@ -624,7 +723,7 @@ export default function CsvImport({ categories, records, postings = [], planEven
                     {c.issues.length > 0 && <ul className="jm-warn">{c.issues.map(n => <li key={n}>{n}</li>)}</ul>}
                   </details>
                 )}
-                {prob && !prob.conflicts && <p className="jm-error">{prob.message}</p>}
+                {prob && <CsvProblem problem={prob} />}
                 <ConflictResolver problem={prob} records={records} value={resolves[i] || noResolve()} onChange={v => changeResolve(i, v)} />
               </section>
             );
@@ -643,7 +742,7 @@ export default function CsvImport({ categories, records, postings = [], planEven
       )}
 
       {overwriteItems.length > 0 && <OverwriteConfirm items={overwriteItems} onPick={pickJob} />}
-      {fileProblems.map(fp => <p key={fp.message} className="jm-error" role="alert">{fp.message}</p>)}
+      {fileProblems.map(fp => <CsvProblem key={fp.message} problem={fp} />)}
       {error && <p className="jm-error" role="alert">{error}</p>}
       {file && (
         <div className="jm-import-foot">
@@ -651,7 +750,7 @@ export default function CsvImport({ categories, records, postings = [], planEven
             {built.issues.length ? built.issues[0]
               : current?.error ? current.error
                 : !current ? "重複を確認しています…"
-                  : problems.length ? `重複・期間の重なりが${problems.length}件あります` : "✓ 重複なし。取り込めます"}
+                  : problems.length ? `登録できない問題が${problems.length}件あります（${[...new Set(problems.map(x => csvErrorOf(x).code).filter(Boolean))].join("・")}）` : "✓ 重複なし。取り込めます"}
           </span>
           <div className="jm-actions">
             <button type="button" className="jm-btn" onClick={onClose}>キャンセル</button>

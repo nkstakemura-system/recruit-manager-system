@@ -4,15 +4,21 @@
 import React, { useEffect, useState } from "react";
 import { MEDIA, OTHER_MEDIA, VISIBILITY, mediaKey, similarMedia } from "../../../shared/jobPostings.mjs";
 import { postingsApi } from "./postingsApi";
+import { vacanciesApi } from "../vacancies/vacanciesApi";
 
-// 求人一覧（選択肢）の読み込み。テーブル未作成時は ready:false（求人の選択欄を出さない）
+// 選択値：掲載回は求人原稿のID、募集案件だけのひも付け（掲載回が分からない応募者・第6弾）は "v:<募集案件ID>"
+export const choiceOf = link => link?.current?.id || (link?.current_vacancy ? `v:${link.current_vacancy.id}` : "");
+export const linkValue = choice => !choice ? { posting_id: null } : String(choice).startsWith("v:") ? { posting_id: null, vacancy_id: String(choice).slice(2) } : { posting_id: String(choice) };
+
+// 求人一覧（選択肢）の読み込み。テーブル未作成時は ready:false（求人の選択欄を出さない）。募集案件のテーブルが有れば募集案件も読む
 export function usePostingOptions() {
-  const [state, setState] = useState({ loaded: false, ready: false, postings: [], media: MEDIA.map(m => m.name) });
+  const [state, setState] = useState({ loaded: false, ready: false, postings: [], media: MEDIA.map(m => m.name), vacancies: [] });
   useEffect(() => {
     let alive = true;
-    postingsApi.list().then(res => {
+    Promise.all([postingsApi.list(), vacanciesApi.list().catch(() => null)]).then(([res, vres]) => {
       if (!alive) return;
-      if (res.ok && res.data?.ready) setState({ loaded: true, ready: true, postings: res.data.postings || [], media: res.data.media || MEDIA.map(m => m.name) });
+      const vacancies = vres?.ok && vres.data?.ready ? vres.data.vacancies : [];
+      if (res.ok && res.data?.ready) setState({ loaded: true, ready: true, postings: res.data.postings || [], media: res.data.media || MEDIA.map(m => m.name), vacancies });
       else setState(s => ({ ...s, loaded: true, ready: false }));
     }).catch(() => alive && setState(s => ({ ...s, loaded: true, ready: false })));
     return () => { alive = false; };
@@ -20,8 +26,9 @@ export function usePostingOptions() {
   return state;
 }
 
-const visOrder = { public: 0, undefined: 1, null: 1, private: 2 };
-export const postingOptionLabel = p => `${p.title}（${p.category_name}）${p.visibility === "private" ? "・非公開" : p.visibility == null ? "・公開状態未設定" : ""}`;
+const visOrder = { public: 0, undefined: 1, null: 1, private: 2, ended: 3 };
+// 社内管理番号（省26001-B）がある掲載回は番号を先頭に表示する（選択欄で番号を打つと移動できる）
+export const postingOptionLabel = p => `${p.code ? p.code + " " : ""}${p.title}（${p.vacancy ? p.vacancy.title : p.category_name}）${p.visibility === "private" ? "・非公開" : p.visibility === "ended" ? "・終了" : p.visibility == null ? "・公開状態未設定" : ""}`;
 
 export default function PostingPicker({ agentName, onMediaChange, postingId, onPostingChange, options, labelStyle, inputStyle }) {
   const selected = mediaKey(agentName);
@@ -31,7 +38,9 @@ export default function PostingPicker({ agentName, onMediaChange, postingId, onP
   const candidates = options.postings
     .filter(p => selected && mediaKey(p.media) === selected)
     .sort((a, b) => (visOrder[a.visibility] ?? 1) - (visOrder[b.visibility] ?? 1) || Number(a.id) - Number(b.id));
-  const current = postingId ? options.postings.find(p => p.id === String(postingId)) : null;
+  const vacancyChoice = postingId && String(postingId).startsWith("v:") ? String(postingId).slice(2) : null;
+  const current = postingId && !vacancyChoice ? options.postings.find(p => p.id === String(postingId)) : null;
+  const vacancyOptions = (options.vacancies || []).filter(v => v.status === "open" || v.id === vacancyChoice);
   const mismatch = current && !candidates.some(p => p.id === current.id);
   const rawDiffers = agentName && selected && agentName.trim() !== selected;
   return (
@@ -68,10 +77,15 @@ export default function PostingPicker({ agentName, onMediaChange, postingId, onP
       {options.linkError && <div className="nks-inline-note">求人のひも付けを読み込めなかったため、求人は選択できません。画面を再読み込みしてください。</div>}
       {options.ready && (
         <label style={labelStyle}>求人（任意）
-          <select name="job_posting" value={postingId || ""} style={inputStyle} onChange={e => onPostingChange(e.target.value)} disabled={!selected && !current}>
+          <select name="job_posting" value={postingId || ""} style={inputStyle} onChange={e => onPostingChange(e.target.value)} disabled={!selected && !current && !vacancyOptions.length}>
             <option value="">該当求人なし・不明</option>
             {mismatch && <option value={current.id}>{postingOptionLabel(current)}・媒体「{mediaKey(current.media)}」</option>}
             {candidates.map(p => <option key={p.id} value={p.id}>{postingOptionLabel(p)}</option>)}
+            {vacancyOptions.length > 0 && (
+              <optgroup label="募集案件のみ（掲載回が分からない場合）">
+                {vacancyOptions.map(v => <option key={v.id} value={`v:${v.id}`}>募集案件：{v.code ? `${v.code} ` : ""}{v.title}（掲載回不明）</option>)}
+              </optgroup>
+            )}
           </select>
         </label>
       )}

@@ -11,6 +11,8 @@ const marketing = require("./jobMarketingService");
 const { createPgMarketingStore } = require("./jobMarketingPgStore");
 const jobPostings = require("./jobPostingService");
 const { createPgJobPostingStore } = require("./jobPostingPgStore");
+const vacancies = require("./jobVacancyService");
+const { createPgVacancyStore } = require("./jobVacancyPgStore");
 require("dotenv").config();
 
 const app = express();
@@ -24,6 +26,12 @@ const selectionStore = createPgSelectionStore(db);
 const contactStore = contacts.createPgContactStore(db);
 const marketingStore = createPgMarketingStore(db);
 const postingStore = createPgJobPostingStore(db, marketingStore);
+// 募集案件（第6弾）。テーブル（migration 006）が有る場合だけ、求人一覧・応募者のひも付け・CSV取込も募集案件に対応した保存先を使う
+const vacancyStore = createPgVacancyStore(db, postingStore);
+const postingStoreFor = async (conn = db) => (await vacancyStore.ready(conn)) ? vacancyStore : postingStore;
+// 求人分析：募集案件のテーブルが有れば、後から登録した求人ID・参照番号を反映した求人原稿を読む保存先（CSV取込・割当の訂正と同じ照合）
+const marketingStoreFor = async () => (await vacancyStore.ready()) ? vacancyStore : marketingStore;
+const postingTxFor = async client => (await vacancyStore.ready(client)) ? vacancyStore.tx(client) : postingStore.tx(client);
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 // 個人応募の選考列は、選考履歴テーブルが存在する間（$69）は選考履歴APIだけが更新する。
 // 送られなかった選考列は保持する（$70〜$77 は各列が送られたかどうか）。
@@ -187,7 +195,8 @@ app.post("/api/candidates", async (req, res) => {
   // 求人の選択（任意）がある場合は、応募者の登録と同じトランザクションで保存する（片方だけ成功する状態にしない）。
   // 選択が無い場合は従来どおり1文で登録する
   const link = req.body.job_posting;
-  const wantsLink = Boolean(link) && typeof link === "object" && link.posting_id != null && link.posting_id !== "";
+  // 掲載回（posting_id）または募集案件だけ（vacancy_id・第6弾）のどちらかの指定があれば、同じトランザクションで保存する
+  const wantsLink = Boolean(link) && typeof link === "object" && ((link.posting_id != null && link.posting_id !== "") || (link.vacancy_id != null && link.vacancy_id !== ""));
   let client;
   try {
     if (wantsLink) {
@@ -231,8 +240,8 @@ app.post("/api/candidates", async (req, res) => {
     if (wantsLink) {
       if (!(await postingStore.ready(client))) throw Object.assign(new Error(jobPostings.UNAVAILABLE_MESSAGE), { status: 503, code: "postings_unavailable" });
       const created = result.rows[0];
-      await jobPostings.applyLink(postingStore.tx(client), { id: String(created.id), is_coop: created.is_coop === true, source_type: created.source_type ?? null },
-        { posting_id: link.posting_id, expected_link_id: null, reason: link.reason }, selectionActor(req));
+      await jobPostings.applyLink(await postingTxFor(client), { id: String(created.id), is_coop: created.is_coop === true, source_type: created.source_type ?? null },
+        { posting_id: link.posting_id, vacancy_id: link.vacancy_id, expected_link_id: null, reason: link.reason }, selectionActor(req));
       await client.query("COMMIT");
     }
     res.json(result.rows[0]);
@@ -287,10 +296,10 @@ app.put("/api/candidates/:id", async (req, res) => {
     const nextCandidate = { id: String(req.params.id), is_coop: Boolean(isCoop), source_type: b.source_type || null };
     if (current && hasOwn(b, "job_posting")) {
       if (!(await postingStore.ready(client))) throw Object.assign(new Error(jobPostings.UNAVAILABLE_MESSAGE), { status: 503, code: "postings_unavailable" });
-      await jobPostings.applyLink(postingStore.tx(client), nextCandidate, b.job_posting, selectionActor(req));
+      await jobPostings.applyLink(await postingTxFor(client), nextCandidate, b.job_posting, selectionActor(req));
     }
     // 協力業者・求人以外の応募経路になるのに、求人へのひも付けが残る保存は行わない（409）
-    if (current && (await postingStore.ready(client))) await jobPostings.assertLinkConsistent(postingStore.tx(client), nextCandidate);
+    if (current && (await postingStore.ready(client))) await jobPostings.assertLinkConsistent(await postingTxFor(client), nextCandidate);
     await client.query(
       `UPDATE candidates SET
         name_kanji=$1, name_kana=$2, age=$3, birth_year=$4, tel=COALESCE($5, tel), email=COALESCE($6, email),
@@ -436,19 +445,23 @@ const marketingRoute = handler => async (req, res) => {
   try {
     res.json(await handler(req));
   } catch (err) {
-    if (err.status) return res.status(err.status).json({ error: err.message, code: err.code, fields: err.fields, problems: err.problems });
+    if (err.status) return res.status(err.status).json({ error: err.message, code: err.code, csv_code: err.csv_code, fields: err.fields, problems: err.problems });
+    if (err.code === "23505") return res.status(409).json({ error: "他の操作と同時に保存されたため保存できませんでした。画面を読み込み直してください", code: "concurrent", csv_code: "CSV-E012" });
     console.error("Job marketing operation failed");
     res.status(500).json({ error: "求人分析のデータを保存できませんでした" });
   }
 };
-app.get("/api/job-marketing", marketingRoute(() => marketing.overview(marketingStore)));
+app.get("/api/job-marketing", marketingRoute(async () => marketing.overview(await marketingStoreFor())));
 app.post("/api/job-marketing/categories", marketingRoute(req => marketing.createCategory(marketingStore, req.body, selectionActor(req))));
 app.patch("/api/job-marketing/categories/:id", marketingRoute(req => marketing.updateCategory(marketingStore, req.params.id, req.body, selectionActor(req))));
 app.post("/api/job-marketing/plan-events", marketingRoute(req => marketing.savePlanEvent(marketingStore, req.body, selectionActor(req))));
 app.post("/api/job-marketing/plan-events/:id/void", marketingRoute(req => marketing.voidPlanEvent(marketingStore, req.params.id, req.body, selectionActor(req))));
-app.post("/api/job-marketing/records", marketingRoute(req => marketing.saveRecord(marketingStore, req.body, selectionActor(req))));
+app.post("/api/job-marketing/records", marketingRoute(async req => marketing.saveRecord(await marketingStoreFor(), req.body, selectionActor(req))));
 app.post("/api/job-marketing/records/:id/void", marketingRoute(req => marketing.voidRecord(marketingStore, req.params.id, req.body, selectionActor(req))));
-app.post("/api/job-marketing/imports", marketingRoute(req => marketing.importCsv(marketingStore, req.body, selectionActor(req))));
+// CSV取込：募集案件のテーブルが有れば、登録先の掲載回・募集案件（第6弾）も扱える保存先で取り込む（同じ排他ロック・同じトランザクション）
+app.post("/api/job-marketing/imports", marketingRoute(async req => marketing.importCsv(await marketingStoreFor(), req.body, selectionActor(req))));
+// 実績の割当の訂正（誤った掲載回に登録した実績を別の掲載回へ移す。元の実績は置き換え済みとして履歴に残る）
+app.post("/api/job-marketing/records/:id/move", marketingRoute(async req => marketing.moveRecord(await marketingStoreFor(), req.params.id, req.body, selectionActor(req))));
 app.post("/api/job-marketing/references", marketingRoute(req => marketing.createReference(marketingStore, req.body, selectionActor(req))));
 app.put("/api/job-marketing/references/:id", marketingRoute(req => marketing.updateReference(marketingStore, req.params.id, req.body, selectionActor(req))));
 app.delete("/api/job-marketing/references/:id", marketingRoute(req => marketing.deleteReference(marketingStore, req.params.id, selectionActor(req))));
@@ -465,13 +478,38 @@ const postingRoute = handler => async (req, res) => {
     res.status(500).json({ error: "求人のデータを保存できませんでした" });
   }
 };
-app.get("/api/job-postings", postingRoute(() => jobPostings.overview(postingStore)));
-app.post("/api/job-postings", postingRoute(req => jobPostings.createPosting(postingStore, req.body, selectionActor(req))));
-app.get("/api/job-postings/:id", postingRoute(req => jobPostings.detail(postingStore, req.params.id)));
-app.get("/api/job-postings/:id/candidates", postingRoute(req => jobPostings.candidates(postingStore, req.params.id, req.query.kind)));
-app.post("/api/job-postings/:id/revisions", postingRoute(req => jobPostings.addRevision(postingStore, req.params.id, req.body, selectionActor(req))));
-app.post("/api/job-postings/:id/visibility", postingRoute(req => jobPostings.setVisibility(postingStore, req.params.id, req.body, selectionActor(req))));
-app.get("/api/candidates/:id/job-posting", postingRoute(req => jobPostings.candidateLink(postingStore, req.params.id)));
+app.get("/api/job-postings", postingRoute(async () => jobPostings.overview(await postingStoreFor())));
+app.post("/api/job-postings", postingRoute(async req => jobPostings.createPosting(await postingStoreFor(), req.body, selectionActor(req))));
+app.get("/api/job-postings/:id", postingRoute(async req => jobPostings.detail(await postingStoreFor(), req.params.id)));
+app.get("/api/job-postings/:id/candidates", postingRoute(async req => jobPostings.candidates(await postingStoreFor(), req.params.id, req.query.kind)));
+app.post("/api/job-postings/:id/revisions", postingRoute(async req => jobPostings.addRevision(await postingStoreFor(), req.params.id, req.body, selectionActor(req))));
+app.post("/api/job-postings/:id/visibility", postingRoute(async req => jobPostings.setVisibility(await postingStoreFor(), req.params.id, req.body, selectionActor(req))));
+// --- 募集案件 API（第6弾。テーブル未作成時は ready:false / 503）。外部媒体には何も送らない ---
+const vacancyRoute = handler => async (req, res) => {
+  try {
+    res.json(await handler(req));
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message, code: err.code, fields: err.fields, field_errors: err.field_errors, posting_id: err.posting_id, vacancy_id: err.vacancy_id });
+    if (err.code === "23505") return res.status(409).json({ error: "他の操作と同時に保存されたため保存できませんでした。画面を読み込み直してください", code: "stale" });
+    console.error("Job vacancy operation failed");
+    res.status(500).json({ error: "募集案件のデータを保存できませんでした" });
+  }
+};
+// URLからの取得を許可する媒体（利用規約を確認したサイトだけ。カンマ区切りのホスト名）。未設定なら自動取得はしない（文章の貼り付けで抽出）
+const fetchAllowedHosts = String(process.env.JOB_FETCH_ALLOWED_HOSTS || "").split(",").map(h => h.trim()).filter(Boolean);
+app.get("/api/job-vacancies", vacancyRoute(() => vacancies.overview(vacancyStore)));
+app.post("/api/job-vacancies", vacancyRoute(req => vacancies.createVacancy(vacancyStore, req.body, selectionActor(req), { requireKey: true })));
+app.post("/api/job-vacancies/fetch-content", vacancyRoute(req => vacancies.fetchContent(req.body, { allowedHosts: fetchAllowedHosts, allowPrivate: process.env.JOB_FETCH_ALLOW_PRIVATE === "1" })));
+app.get("/api/job-vacancies/:id", vacancyRoute(req => vacancies.detail(vacancyStore, req.params.id)));
+app.put("/api/job-vacancies/:id", vacancyRoute(req => vacancies.updateVacancy(vacancyStore, req.params.id, req.body, selectionActor(req))));
+app.post("/api/job-vacancies/:id/close", vacancyRoute(req => vacancies.closeVacancy(vacancyStore, req.params.id, req.body, selectionActor(req))));
+app.post("/api/job-vacancies/:id/reopen", vacancyRoute(req => vacancies.reopenVacancy(vacancyStore, req.params.id, req.body, selectionActor(req))));
+app.post("/api/job-vacancies/:id/postings", vacancyRoute(req => vacancies.addPosting(vacancyStore, req.params.id, req.body, selectionActor(req))));
+app.post("/api/job-vacancies/:id/successions", vacancyRoute(req => vacancies.addSuccession(vacancyStore, req.params.id, req.body, selectionActor(req))));
+app.get("/api/job-vacancies/:id/candidates", vacancyRoute(req => vacancies.candidates(vacancyStore, req.params.id, req.query.kind)));
+app.post("/api/job-postings/:id/vacancy", vacancyRoute(req => vacancies.assignPosting(vacancyStore, req.params.id, req.body, selectionActor(req))));
+app.post("/api/job-postings/:id/job-id", vacancyRoute(req => vacancies.addPostingJobId(vacancyStore, req.params.id, req.body, selectionActor(req))));
+app.get("/api/candidates/:id/job-posting", postingRoute(async req => jobPostings.candidateLink(await postingStoreFor(), req.params.id)));
 
 // 論理削除（非表示）
 app.delete("/api/candidates/:id", async (req, res) => {

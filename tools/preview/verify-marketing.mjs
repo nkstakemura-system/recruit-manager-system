@@ -143,7 +143,8 @@ try {
   await send("Page.navigate", { url: app + "/" });
   await waitFor("document.readyState === 'complete'", "load");
   await evaluate(`fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "preview", password: "preview-only" }) }).then(r => r.status)`);
-  await send("Page.navigate", { url: app + "/job-marketing" });
+  // 第6弾：求人分析の初期表示は募集案件別。従来の職種別の画面は「旧・職種別分析」（?view=category）
+  await send("Page.navigate", { url: app + "/job-marketing?view=category" });
   await waitFor("!!document.querySelector('.jm-kpis')", "job marketing page");
   await evaluate(helpers);
 

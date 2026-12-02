@@ -250,13 +250,17 @@ try {
   // 4-2. 修正（新しい版）と古い画面
   await evaluate(`__click("求人原稿を編集")`);
   await waitFor("!!__modal()", "revision dialog");
-  ok("修正ダイアログ：現在の内容を初期値にし、詳細項目は折り畳み", await evaluate(`__field("求人タイトル", __modal()).value === ${JSON.stringify(HW)} && !!__q("details.jp-fold", __modal()) && __q("textarea.jp-body-input", __modal()).value.includes("資格手当あり。")`));
+  // 第6弾・追補：原稿の詳細項目（migration 006 の列）がある場合は、原稿の解析と項目ごとの編集を同じ画面で行う（詳細項目は折り畳まずに表示）
+  ok("修正ダイアログ：現在の内容を初期値にし、原稿の解析・詳細項目を表示", await evaluate(`__field("求人タイトル", __modal()).value === ${JSON.stringify(HW)} && !!__q(".jv-ms-results", __modal()) && !!__btn("原稿を解析", __modal()) && __q("textarea.jp-body-input", __modal()).value.includes("資格手当あり。")`));
   await evaluate(`__set(__q("textarea.jp-body-input", __modal()), __q("textarea.jp-body-input", __modal()).value + "\\n（検証）賞与年2回。")`);
-  await evaluate(`__click("新しい版として保存", __modal())`);
+  await evaluate(`__click("内容を確認する", __modal())`);
   ok("修正内容が空なら保存しない", await evaluate(`__modal().innerText.includes("修正内容を入力してください")`));
   // 別の画面で先に修正された場合
   const other = await api("/api/job-postings/3/revisions", "POST", { expected_revision_no: 2, title: "架空：電気工事士（太陽光・蓄電池）", body: "別画面の修正", change_summary: "別画面" });
   await evaluate(`__set(__field("修正内容", __modal()), "賞与を追記")`);
+  // 第6弾・追補：保存の前に確認画面（変更する項目の前後）を表示する
+  await evaluate(`__click("内容を確認する", __modal())`);
+  await waitFor(`!!__btn("新しい版として保存", __modal()) || !!__q(".jm-error", __modal())`, "revision confirm");
   await evaluate(`__click("新しい版として保存", __modal())`);
   await waitFor(`__modal().innerText.includes("他の画面で求人内容が修正されています")`, "stale revision");
   ok("古い画面からの修正は409（今回の内容は保存しない・読み込み直しボタン）", other.status === 200 && await evaluate(`!!__btn("画面を読み込み直す", __modal())`));
@@ -267,6 +271,9 @@ try {
   await evaluate(`__set(__field("給与条件", __modal()), "月給28万円〜（検証）")`);
   await evaluate(`__set(__field("修正内容", __modal()), "給与を修正（検証）")`);
   await evaluate(`__set(__field("修正理由（任意）", __modal()), "検証")`);
+  // 第6弾・追補：保存の前に確認画面（変更する項目の前後）を表示する
+  await evaluate(`__click("内容を確認する", __modal())`);
+  await waitFor(`!!__btn("新しい版として保存", __modal()) || !!__q(".jm-error", __modal())`, "revision confirm");
   await evaluate(`__click("新しい版として保存", __modal())`);
   await waitFor(`!__modal() && __q(".jp-detail-head").innerText.includes("第4版")`, "rev 4");
   ok("修正を保存すると第4版（前の版は修正履歴に残る）", await evaluate(`(() => { __qa(".jp-fold-section").forEach(d => d.open = true); const t = __section("修正履歴").innerText; return ["第4版", "第3版", "第2版", "第1版"].every(x => t.includes(x)) && t.includes("月給28万円〜（検証）"); })()`));
@@ -295,6 +302,9 @@ try {
   await waitFor("!!__modal()", "first revision");
   ok("求人原稿の登録：確認済みの求人名だけを引き継ぎ、他は推測で補完しない", await evaluate(`__field("求人タイトル", __modal()).value === ${JSON.stringify(CSV2)} && __q("textarea.jp-body-input", __modal()).value === "" && !__field("修正内容", __modal())`));
   await evaluate(`__set(__q("textarea.jp-body-input", __modal()), "架空の求人内容（初版）\\n2行目")`);
+  // 第6弾・追補：保存の前に確認画面（変更する項目の前後）を表示する
+  await evaluate(`__click("内容を確認する", __modal())`);
+  await waitFor(`!!__btn("求人原稿を登録", __modal()) || !!__q(".jm-error", __modal())`, "revision confirm");
   await evaluate(`__click("求人原稿を登録", __modal())`);
   await waitFor(`!__modal() && __q(".jp-detail-head").innerText.includes("第1版")`, "first revision saved");
   ok("求人原稿を登録すると第1版になり「原稿未登録」が消える", await evaluate(`!__q(".jp-detail-head").innerText.includes("原稿未登録") && __text(__q(".jp-detail-actions")).includes("求人原稿を編集")`));
@@ -308,7 +318,7 @@ try {
   await evaluate(`__click("＋ 求人を登録")`);
   await waitFor("!!__modal()", "new dialog");
   ok("登録ダイアログ：詳細項目は折り畳み（初期画面に入力欄を並べない）", await evaluate(`!__q("details.jp-fold", __modal()).open`));
-  await evaluate(`__click("登録する", __modal())`);
+  await evaluate(`__click("内容を確認する", __modal())`);
   ok("必須項目が無いと登録しない", await evaluate(`__modal().innerText.includes("職種を選択してください")`));
   await evaluate(`__selectByText(__field("職種", __modal()), "営業")`);
   await evaluate(`__set(__field("掲載媒体", __modal()), "ハローワーク")`);
@@ -318,7 +328,10 @@ try {
   await evaluate(`__q("details.jp-fold", __modal()).open = true`);
   await evaluate(`__set(__field("勤務地", __modal()), "架空市")`);
   await shot("05-new-posting");
-  await evaluate(`__click("登録する", __modal())`);
+  // 第6弾・追補：保存の前に確認画面
+  await evaluate(`__click("内容を確認する", __modal())`);
+  await waitFor(`!!__btn("この内容で登録", __modal())`, "new posting confirm");
+  await evaluate(`__click("この内容で登録", __modal())`);
   await waitFor(`location.pathname.startsWith("/jobs/") && !!document.querySelector(".jp-detail-head")`, "new detail");
   ok("新規登録後は求人詳細へ（第1版・公開中・全文の改行を保持）", await evaluate(`__q(".jp-detail-head").innerText.includes("第1版") && __q(".jp-detail-head").innerText.includes("公開中") && __q(".jp-body").textContent === "貼り付けた全文1行目\\n\\n  字下げの行\\n最終行"`));
   const newId = await evaluate(`location.pathname.split("/").pop()`);
@@ -465,7 +478,8 @@ try {
   const r1 = await rec("CADオペ（本社）", "2026-09-01", "2026-09-30", "free", [458, 87, 2, 2]);
   const r2 = await rec("CADオペ（ときがわ）", "2026-09-01", "2026-09-30", "paid", [16, 6, 0, 0]);
   ok("架空の実績を登録（本社：無料のみ、ときがわ：有料のみ）", r1.status === 200 && r2.status === 200, `${r1.status}/${r2.status}`);
-  await go(app + "/job-marketing", "!!document.querySelector('.jm-kpis')", "marketing cad");
+  // 第6弾：求人分析の初期表示は募集案件別。職種別の確認は「旧・職種別分析」（?view=category）で行う
+  await go(app + "/job-marketing?view=category", "!!document.querySelector('.jm-kpis')", "marketing cad");
   await evaluate(`__set(__q(".jm-bar .jm-month select"), "2026-09")`);
   const kpiOf = async name => {
     await evaluate(`[...document.querySelectorAll(".jm-tab")].find(b => b.firstChild.textContent === ${JSON.stringify(name)}).click()`);
@@ -480,7 +494,7 @@ try {
     && tokigawa.on === "CADオペ（ときがわ）" && /\b16\b/.test(tokigawa.kpi) && !tokigawa.kpi.includes("458"), `${honsha.kpi.slice(0, 80)} | ${tokigawa.kpi.slice(0, 80)}`);
   ok("無料／有料比較：無料だけ（本社）・有料だけ（ときがわ）の場合は表示しない", honsha.compare === false && tokigawa.compare === false);
   await rec("CADオペ（ときがわ）", "2026-08-01", "2026-08-31", "free", [40, 3, 0, 0]);
-  await go(app + "/job-marketing", "!!document.querySelector('.jm-kpis')", "marketing cad 2");
+  await go(app + "/job-marketing?view=category", "!!document.querySelector('.jm-kpis')", "marketing cad 2");
   await evaluate(`__set(__q(".jm-bar .jm-month select"), "2026-09")`);
   const tokigawa2 = await kpiOf("CADオペ（ときがわ）");
   ok("無料／有料比較：無料・有料の両方に実績がある場合は表示", tokigawa2.compare === true);
@@ -551,7 +565,10 @@ try {
   await evaluate(`__set(__field("掲載媒体", __modal()), "その他")`);
   await waitFor(`!!__q('input[aria-label="媒体名"]', __modal())`, "other media input");
   await evaluate(`__set(__q('input[aria-label="媒体名"]', __modal()), "求人ボックス")`);
-  await evaluate(`__click("登録する", __modal())`);
+  // 第6弾・追補：保存の前に確認画面
+  await evaluate(`__click("内容を確認する", __modal())`);
+  await waitFor(`!!__btn("この内容で登録", __modal())`, "new posting confirm");
+  await evaluate(`__click("この内容で登録", __modal())`);
   await waitFor(`location.pathname.startsWith("/jobs/") && !!document.querySelector(".jp-detail-head")`, "detail after new media");
   const mk1 = await api("/api/job-marketing");
   ok("追加した職種は求人分析の職種にも表示（同じマスタ）", mk1.data.categories.some(c => c.name === "検証職種") && await evaluate(`__q(".jp-detail-head").innerText.includes("検証職種") && __q(".jp-detail-head").innerText.includes("求人ボックス")`));
@@ -621,7 +638,7 @@ try {
   // 10. 既存画面の回帰（応募者一覧・ダッシュボード・求人分析）
   await go(app + "/candidates", `document.querySelectorAll("tbody tr").length > 0`, "candidates");
   ok("既存：応募者一覧を表示", true);
-  await go(app + "/job-marketing", "!!document.querySelector('.jm-kpis')", "marketing");
+  await go(app + "/job-marketing?view=category", "!!document.querySelector('.jm-kpis')", "marketing");
   ok("既存：求人分析を表示", true);
   await go(app + "/", "document.body.innerText.length > 200", "dashboard");
   ok("既存：ダッシュボードを表示", true);

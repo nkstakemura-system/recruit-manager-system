@@ -17,7 +17,10 @@ import Dashboard from "./dashboard/PeriodDashboard";
 import JobMarketing from "./marketing/JobMarketing";
 import JobPostings from "./postings/JobPostings";
 import JobPostingDetail from "./postings/JobPostingDetail";
-import PostingPicker, { usePostingOptions } from "./postings/PostingPicker";
+import PostingPicker, { usePostingOptions, choiceOf, linkValue } from "./postings/PostingPicker";
+import Vacancies from "./vacancies/Vacancies";
+import VacancyDetail from "./vacancies/VacancyDetail";
+import MarketingHome from "./vacancies/VacancyAnalysis";
 import { postingsApi } from "./postings/postingsApi";
 import { selectionApi, mirrorForForm, SELECTION_OWNED_FIELDS } from "./selection/selectionApi";
 import ContactModal from "./contact/ContactModal";
@@ -591,7 +594,7 @@ const CandidateDetail = () => {
   const loadPostingLink = useCallback(() => postingsApi.candidateLink(id).then(res => {
     if (!res.ok || !res.data?.ready) { setPostingLink({ ready: false, error: res.ok ? false : true, link_id: null, current: null, history: [] }); return; }
     setPostingLink({ ...res.data, error: false });
-    setPostingChoice(res.data.current?.id || "");
+    setPostingChoice(choiceOf(res.data));
   }).catch(() => setPostingLink({ ready: false, error: true, link_id: null, current: null, history: [] })), [id]);
   useEffect(() => { if (candLoaded && !candIsCoop) loadPostingLink(); }, [candLoaded, candIsCoop, loadPostingLink]);
   useEffect(() => {
@@ -739,9 +742,9 @@ const CandidateDetail = () => {
       // 協力業者へ変更する場合も、ひも付けを外す（保存後にひも付けが残る保存はサーバーが409で止める）
       if (postingLink.ready && !isCoopRecord) {
         const desired = !payload.is_coop && payload.source_type === "求人" ? (postingChoice || null) : null;
-        const saved = postingLink.current?.id || null;
+        const saved = choiceOf(postingLink) || null;
         if (desired !== saved) payload.job_posting = {
-          posting_id: desired, expected_link_id: postingLink.link_id,
+          ...linkValue(desired), expected_link_id: postingLink.link_id,
           reason: saved && payload.is_coop ? "協力業者に変更" : saved && payload.source_type !== "求人" ? "応募経路の種別を変更" : null,
         };
       }
@@ -1184,7 +1187,7 @@ const CandidateDetail = () => {
                     <button type="button" style={s.actBtn} onClick={() => {
                       if (editingSource) {
                         setF(previous => ({ ...previous, source_type: cand?.source_type || "", agent_name: cand?.agent_name || "", introducer_fee: cand?.introducer_fee || "" }));
-                        setPostingChoice(postingLink.current?.id || "");
+                        setPostingChoice(choiceOf(postingLink));
                       }
                       setEditingSource(current => !current);
                     }}>
@@ -1198,8 +1201,8 @@ const CandidateDetail = () => {
                           onMediaChange={value => setF(previous => ({ ...previous, agent_name: value }))} onPostingChange={setPostingChoice}
                           labelStyle={{ ...s.lbl, display: "block", marginBottom: "10px" }} inputStyle={{ ...s.inp, marginTop: "6px" }} />
                       ) : null} />
-                      {postingLink.ready && postingLink.current && f.source_type !== "求人" && (
-                        <div className="nks-inline-note">応募経路の種別を「求人」以外にすると、求人「{postingLink.current.title}」とのひも付けを外します（履歴は残ります）。</div>
+                      {postingLink.ready && (postingLink.current || postingLink.current_vacancy) && f.source_type !== "求人" && (
+                        <div className="nks-inline-note">応募経路の種別を「求人」以外にすると、{postingLink.current ? `求人「${postingLink.current.title}」` : `募集案件「${postingLink.current_vacancy.title}」`}とのひも付けを外します（履歴は残ります）。</div>
                       )}
                       <div className="nks-inline-note">変更後は画面下部の保存ボタンで確定してください。</div>
                     </>
@@ -1208,7 +1211,10 @@ const CandidateDetail = () => {
                       <strong>{f.source_type || "未設定"}</strong>
                       {f.agent_name && <span>{f.agent_name}</span>}
                       {postingLink.ready && postingLink.current && (
-                        <span className="nks-posting-link">求人：<Link to={`/jobs/${postingLink.current.id}`}>{postingLink.current.title}</Link></span>
+                        <span className="nks-posting-link">求人：<Link to={`/jobs/${postingLink.current.id}`}>{postingLink.current.code ? <span className="nks-code">{postingLink.current.code}</span> : null}{postingLink.current.title}</Link></span>
+                      )}
+                      {postingLink.ready && !postingLink.current && postingLink.current_vacancy && (
+                        <span className="nks-posting-link">募集案件：<Link to={`/vacancies/${postingLink.current_vacancy.id}`}>{postingLink.current_vacancy.code ? <span className="nks-code">{postingLink.current_vacancy.code}</span> : null}{postingLink.current_vacancy.title}</Link>（掲載回不明）</span>
                       )}
                     </div>
                   )}
@@ -1217,7 +1223,7 @@ const CandidateDetail = () => {
                       <summary>求人の選択の履歴（{postingLink.history.length}件）</summary>
                       <ul>
                         {postingLink.history.map(h => (
-                          <li key={h.id}>{h.created_at}：{h.previous ? h.previous.title : "未選択"} → {h.posting ? h.posting.title : "該当求人なし・不明"}{h.reason ? `（${h.reason}）` : ""}{h.actor ? `・${h.actor}` : ""}</li>
+                          <li key={h.id}>{h.created_at}：{h.previous ? h.previous.title : h.previous_vacancy ? `募集案件：${h.previous_vacancy.title}` : "未選択"} → {h.posting ? h.posting.title : h.vacancy ? `募集案件：${h.vacancy.title}（掲載回不明）` : "該当求人なし・不明"}{h.reason ? `（${h.reason}）` : ""}{h.actor ? `・${h.actor}` : ""}</li>
                         ))}
                       </ul>
                     </details>
@@ -3291,7 +3297,7 @@ const RegistrationForm = () => {
           name_kana: finalNameKana, // 決定した値を送る
           status: initialStatus,
           ...contactValues,
-          ...(!f.is_coop && f.source_type === "求人" && postingChoice && postingOptions.ready ? { job_posting: { posting_id: postingChoice } } : {}),
+          ...(!f.is_coop && f.source_type === "求人" && postingChoice && postingOptions.ready ? { job_posting: linkValue(postingChoice) } : {}),
         }),
       });
       if (!res.ok) {
@@ -4159,6 +4165,7 @@ const Sidebar = () => {
       <Nav to="/expenses" l="採用経費" ic={<IcoMoney />} />
       {/* ★ ここに追加！ */}
       <Nav to="/stats" l="統計ダッシュボード" ic={<IcoChart />} />
+      <Nav to="/vacancies" l="募集案件" ic={<IcoJobs />} />
       <Nav to="/jobs" l="求人一覧" ic={<IcoJobs />} />
       <Nav to="/job-marketing" l="求人分析" ic={<IcoFunnel />} />
     </nav>
@@ -4179,7 +4186,9 @@ function ManagementApp() {
           <Route path="/stats" element={<RecruitmentStats />} />
           <Route path="/jobs" element={<JobPostings />} />
           <Route path="/jobs/:id" element={<JobPostingDetail />} />
-          <Route path="/job-marketing" element={<JobMarketing />} />
+          <Route path="/job-marketing" element={<MarketingHome />} />
+          <Route path="/vacancies" element={<Vacancies />} />
+          <Route path="/vacancies/:id" element={<VacancyDetail />} />
         </Routes>
       </div>
     </Router>

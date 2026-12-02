@@ -45,4 +45,5 @@ export const errorText = (res, fallback) => res?.data?.error || fallback;
 export const sourceLabel = s => SOURCES[s] || s || "—";
 export const planLabel = p => p === "mixed" ? "混在" : PLAN_TYPES[p] || "—";
 export const statusLabel = s => PLAN_STATUS[s] || "未設定";
-export const postingLabel = p => p ? (p.title || "") + (p.job_id ? `（求人ID ${p.job_id}）` : "") || "求人原稿" : "職種全体";
+// 社内管理番号（省26001-B）がある掲載回は先頭に表示する（募集案件の migration 006 適用後）
+export const postingLabel = p => p ? (p.code ? `${p.code} ` : "") + ((p.title || "") + (p.job_id ? `（求人ID ${p.job_id}）` : "") || "求人原稿") : "職種全体";
