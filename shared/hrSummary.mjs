@@ -25,14 +25,49 @@ export function getPlannedJoiners(candidates, asOf = calendarDate()) {
     return isActiveApplicant(candidate, asOf) &&
       ["5", "6"].includes(String(candidate.status)) &&
       /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= asOf;
-  }).map(candidate => ({
+  }).map(joinerFields).sort((a, b) => a.expected_join_date.localeCompare(b.expected_join_date));
+}
+
+function joinerFields(candidate) {
+  return {
     id: candidate.id,
     name_kanji: text(candidate.name_kanji),
     expected_join_date: dateOnly(candidate.expected_join_date),
     planned_department: text(candidate.planned_department),
     job_title: text(candidate.job_title),
     employment_type: text(candidate.employment_type),
-  })).sort((a, b) => a.expected_join_date.localeCompare(b.expected_join_date));
+  };
+}
+
+// 月を指定した会議報告のみ。採用管理の「直近の入社予定」は従来の当日基準を使う。
+function monthEndJoiners(active, month, asOf) {
+  const byMonthEnd = date => Boolean(date) && date.slice(0, 7) <= month;
+  const joiners = [];
+  for (const candidate of active) {
+    const steps = candidate.report_steps;
+    const status = String(candidate.status);
+    let offered, planned;
+    if (steps) {
+      const offer = steps.findLast(e => e.kind === "offer");
+      if (!offer) continue;
+      offered = dateOnly(offer.event_date);
+      if (steps.some(e => ["joined", "declined", "rejected", "no_contact"].includes(e.kind)
+          && (!e.event_date || byMonthEnd(e.event_date)))) continue;
+      // The live candidate column might already contain a later plan or actual start.
+      planned = dateOnly(steps.findLast(e => e.kind === "join_planned")?.event_date);
+    } else {
+      // 履歴のない旧データ。辞退日や内定日を推測して過去の欄を埋めない。
+      if (!["5", "6"].includes(status)) continue;
+      offered = dateOnly(candidate.offer_date);
+      planned = dateOnly(candidate.expected_join_date);
+      if (status === "6" && !planned) continue;
+    }
+    if (offered ? !byMonthEnd(offered) : !(status === "5" && month === asOf.slice(0, 7))) continue;
+    if (planned && (!/^\d{4}-\d{2}-\d{2}$/.test(planned) || byMonthEnd(planned))) continue;
+    joiners.push(joinerFields({ ...candidate, expected_join_date: planned }));
+  }
+  return joiners.sort((a, b) => Number(!a.expected_join_date) - Number(!b.expected_join_date)
+    || a.expected_join_date.localeCompare(b.expected_join_date));
 }
 
 export function reportMonth(value, asOf = calendarDate()) {
@@ -68,6 +103,7 @@ export function buildHrSummary(candidates, asOf = calendarDate(), requestedMonth
   const statuses = { received: "1", contacting: "2", interview1: "3", interview2: "4", offered: "5" };
   const counts = Object.fromEntries(Object.entries(statuses).map(([name, status]) =>
     [name, active.filter(candidate => String(candidate.status) === status).length]));
-  const planned_joiners = getPlannedJoiners(active, asOf);
-  return { as_of: asOf, report_month, counts: { ...counts, planned_join: planned_joiners.length }, monthly: monthlyResults(active, report_month, asOf), current: { in_selection: active.filter(candidate => ["1", "2", "3", "4"].includes(String(candidate.status))).length, planned_join: planned_joiners.length }, planned_joiners };
+  const monthlyReport = requestedMonth !== undefined;
+  const planned_joiners = monthlyReport ? monthEndJoiners(active, report_month, asOf) : getPlannedJoiners(active, asOf);
+  return { as_of: asOf, report_month, ...(monthlyReport ? { joiners_month: report_month } : {}), counts: { ...counts, planned_join: planned_joiners.length }, monthly: monthlyResults(active, report_month, asOf), current: { in_selection: active.filter(candidate => ["1", "2", "3", "4"].includes(String(candidate.status))).length, planned_join: planned_joiners.length }, planned_joiners };
 }

@@ -533,3 +533,64 @@ test("job marketing overview reports not ready before the migration and reads on
   assert.equal(write.body.code, "marketing_unavailable");
   assert.ok(h.queries.every(q => !/candidates|expenses/.test(q.sql)));
 });
+
+const hrEvent = (id, kind, event_date, recorded_month, target_event_id = null) =>
+  ({ id, kind, event_date, recorded_month, target_event_id, source: "user" });
+const offerOct = hrEvent("1", "offer", "2026-10-27", "2026-10");
+const decPlan = hrEvent("2", "join_planned", "2026-12-01", "2026-10");
+const decJoin = hrEvent("3", "joined", "2026-12-01", "2026-12");
+async function forMonth(month, rows, ready = true) {
+  const h = serverHarness("development", [], sql => sql.includes("to_regclass") ? [{ ready }] : rows);
+  const res = h.response();
+  await h.routes.get("get /api/meeting/hr-summary")({ query: { month } }, res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.joiners_month, month);
+  assert.equal(res.body.current.planned_join, res.body.planned_joiners.length);
+  assert.equal(res.body.counts.planned_join, res.body.planned_joiners.length);
+  assert.ok(h.queries.every(q => /^SELECT/.test(q.sql)));
+  assert.equal(h.queries.at(-1).sql.includes("AT TIME ZONE 'Asia/Tokyo'"), ready);
+  assert.doesNotMatch(JSON.stringify(res.body), /selection_log|report_steps|target_event_id|recorded_month/);
+  return res.body.planned_joiners;
+}
+test("meeting month: offers in October and November, joining in December through February", async () => {
+  const rows = [
+    applicant(1, { status: "6", selection_log: [offerOct, decPlan, decJoin] }),
+    applicant(2, { selection_log: [offerOct, hrEvent("2", "join_planned", "2027-01-15", "2026-10")] }),
+    applicant(3, { selection_log: [hrEvent("1", "offer", "2026-11-10", "2026-11"), hrEvent("2", "join_planned", "2027-02-01", "2026-11")] }),
+  ];
+  for (const [month, ids] of Object.entries({ "2026-09": [], "2026-10": [1, 2], "2026-11": [1, 2, 3], "2026-12": [2, 3], "2027-01": [3], "2027-02": [] })) {
+    assert.deepEqual(Array.from(await forMonth(month, rows), r => r.id), ids, month);
+  }
+});
+test("undecided from offer month: no future date leakage, later correction and cancellation", async () => {
+  const log = [offerOct, hrEvent("2", "join_planned", "2027-04-01", "2026-12"),
+    hrEvent("3", "correction", "2027-05-01", "2027-01", "2"), hrEvent("4", "void", null, "2027-02", "2"),
+    hrEvent("5", "void", null, "2027-03", "1")];
+  const rows = [applicant(1, { status: "3", selection_log: log, expected_join_date: "2027-05-01" })];
+  for (const [month, dates] of Object.entries({ "2026-09": [], "2026-10": [""], "2026-11": [""], "2026-12": ["2027-04-01"], "2027-01": ["2027-05-01"], "2027-02": [""], "2027-03": [] })) {
+    assert.deepEqual(Array.from(await forMonth(month, rows), r => r.expected_join_date), dates, month);
+  }
+});
+test("joining or declining removes a row from that month, even if the following month is the original plan", async () => {
+  for (const kind of ["joined", "declined", "rejected", "no_contact"]) {
+    const rows = [applicant(1, { status: kind === "joined" ? "6" : "9", selection_log: [offerOct, decPlan, hrEvent("3", kind, "2026-11-30", "2026-12")] })];
+    assert.equal((await forMonth("2026-10", rows))[0].expected_join_date, "2026-12-01");
+    assert.equal((await forMonth("2026-11", rows)).length, 0);
+  }
+});
+test("offer on last day, first of next month, same-name applicants, undecided last and no dashboard change", async () => {
+  const last = hrEvent("1", "offer", "2026-10-31", "2026-10");
+  const rows = [applicant(1,{ name_kanji:"同名", expected_join_date:null, selection_log:[last] }),
+    applicant(2,{ name_kanji:"同名", selection_log:[last,hrEvent("2","join_planned","2026-11-01","2026-10")] }),
+    applicant(3,{ selection_log:[last,hrEvent("2","join_planned","2026-10-31","2026-10")] }),
+    applicant(4,{ selection_log:[last,hrEvent("2","declined","2026-10-31","2026-10")] })];
+  const result = await forMonth("2026-10", rows);
+  assert.deepEqual(Array.from(result, p=>p.id), [2,1]);
+  assert.equal(result[1].expected_join_date, "");
+  assert.deepEqual(hrModule.getPlannedJoiners(rows.slice(0,2), "2026-10-31").map(p=>p.id),[2]);
+});
+test("legacy records keep dated offers, do not infer past offers or turn undated joins into pending offers", async () => {
+  const rows = ["5","6","9","5","6"].map((status,i) => applicant(i+1, {status,offer_date:i===3?null:"2026-10-01",expected_join_date:i===1?"2026-12-01":null}));
+  assert.deepEqual(Array.from(await forMonth("2026-10", rows, false),p=>p.id), [2,1]);
+  assert.equal(hrModule.buildHrSummary(rows, "2026-12-04", "2026-12").current.planned_join, 2);
+});

@@ -59,6 +59,17 @@ app.get("/api/meeting/hr-summary", auth.requireMeeting, async (req, res) => {
     const asOf = calendarDate();
     let month;
     try { month = reportMonth(req.query?.month, asOf); } catch { return res.status(400).json({ error: "Invalid report month" }); }
+    const monthly = req.query?.month !== undefined;
+    const managed = monthly && await selectionStore.ready();
+    // Read only the fields used for month-end reconstruction, in the same statement
+    // as the applicant. Later plans/edits must not change what was known at month end.
+    const history = managed ? `,
+        (SELECT json_agg(json_build_object(
+          'id', e.id::text, 'kind', e.kind, 'event_date', to_char(e.event_date, 'YYYY-MM-DD'),
+          'target_event_id', e.target_event_id::text, 'source', e.source,
+          'recorded_month', to_char(e.created_at AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM')
+        ) ORDER BY e.seq)
+        FROM public.candidate_selection_events e WHERE e.candidate_id = candidates.id) AS selection_log` : "";
     const result = await db.query(
       `SELECT id, name_kanji, status,
         to_char(expected_join_date, 'YYYY-MM-DD') AS expected_join_date,
@@ -66,7 +77,7 @@ app.get("/api/meeting/hr-summary", auth.requireMeeting, async (req, res) => {
         applied_at,
         to_char(interview_1_date, 'YYYY-MM-DD') AS interview_1_date,
         to_char(interview_2_date, 'YYYY-MM-DD') AS interview_2_date,
-        to_char(offer_date, 'YYYY-MM-DD') AS offer_date
+        to_char(offer_date, 'YYYY-MM-DD') AS offer_date${history}
       FROM candidates
       WHERE COALESCE(is_coop, false) = false
         AND COALESCE(is_deleted, false) = false
@@ -74,7 +85,14 @@ app.get("/api/meeting/hr-summary", auth.requireMeeting, async (req, res) => {
         AND (retirement_date IS NULL OR retirement_date > $1::date)`,
       [asOf],
     );
-    res.json(buildHrSummary(result.rows, asOf, month));
+    const rows = result.rows.map(({ selection_log, ...candidate }) => {
+      if (!selection_log?.length) return candidate;
+      // 内定・入社・辞退は発生日。入社予定の決定・訂正・取消は記録時点。
+      const known = selection_log.filter(e => e.source === "legacy" ||
+        !["join_planned", "correction", "void"].includes(e.kind) || e.recorded_month <= month);
+      return { ...candidate, report_steps: selectionFlow.effectiveSteps(known) };
+    });
+    res.json(buildHrSummary(rows, asOf, monthly ? month : undefined));
   } catch (err) {
     console.error("Database operation failed");
     res.status(500).send("Server Error");
