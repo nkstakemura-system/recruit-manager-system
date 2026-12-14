@@ -6,6 +6,12 @@ const flow = require("./selectionFlow");
 // PostgreSQL版と同じく、読み取れない日付は "invalid:元の値" として渡す
 const day = value => flow.ymd(value) ?? (value == null || value === "" ? null : `invalid:${value}`);
 
+// xmin の代わりに、メモリ内で現在の行が変わったことを検出する。
+function memoryRouteRow(c) {
+  const row_version = flow.selectionVersion({ applied_at_key: JSON.stringify(c) }, []);
+  return { ...clone(c), route_state: clone(c.route_state ?? null), row_version };
+}
+
 function clone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
 }
@@ -18,10 +24,19 @@ function createMemorySelectionStore(candidates, { ready = true, failOn = null } 
   const find = id => candidates.find(c => String(c.id) === String(id));
 
   const tx = {
+    async lockRoute(id) {
+      const c = find(id);
+      return c && memoryRouteRow(c);
+    },
+    async saveRoute(id, patch) {
+      Object.assign(find(id), clone(patch));
+      if (failOn === "route") throw new Error("route rollback");
+    },
     async getCandidate(id) {
       const c = find(id);
       if (!c) return null;
       return {
+        route_count: c.route_state?.moves.length || 0,
         id: c.id, is_coop: c.is_coop === true, status: c.status == null ? null : String(c.status),
         applied_at: c.applied_at ?? null, applied_at_key: String(c.applied_at ?? ""),
         decline_reason: c.decline_reason ?? null,
@@ -92,4 +107,4 @@ function createMemorySelectionStore(candidates, { ready = true, failOn = null } 
   };
 }
 
-module.exports = { createMemorySelectionStore };
+module.exports = { memoryRouteRow, createMemorySelectionStore };

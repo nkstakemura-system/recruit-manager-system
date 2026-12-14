@@ -275,6 +275,9 @@ try {
       await typeInto(inModal("#jv-dept"), `検証部${w}`, "部署");
       if (await evaluate(`[...document.querySelectorAll(".jm-modal .jm-field.is-error")].some(f => f.textContent.includes("部署"))`)) throw new Error("入力した項目のエラーが消えない");
       await typeInto(inModal("input[list='jv-job-types']"), "CADオペレーター", "職種");
+      await realClick(`[...document.querySelectorAll(".jm-modal .jm-seg label")].find(l => l.textContent === "協力業者")`, "募集区分 協力業者");
+      await waitFor(`document.querySelector("#jv-title").value.endsWith("（協力業者）")`, "協力業者の自動タイトル");
+      await measure("modal-vacancy-coop");
       await realClick(`[...document.querySelectorAll(".jm-modal .jm-seg label")].find(l => l.textContent.includes("一般"))`, "募集区分 一般");
       await typeInto(inModal("#jv-location"), "と", "勤務地");
       await waitFor(`document.querySelectorAll(".jv-loc-opt").length > 0`, "勤務地の候補");

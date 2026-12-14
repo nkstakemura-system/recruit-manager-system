@@ -851,3 +851,57 @@ test("職種の照合は入力どおりの名前（前後の空白だけ除く�
   const b = await vacancies.createVacancy(store, { registered_on: "2026-12-01", department: "設計部", job_type: "CAD 設計", recruit_class: "general" }, actor);
   assert.deepEqual([a.category_id, b.category_id], [String(ids[0].id), String(ids[1].id)]);
 });
+
+test("協力業者 is a recruitment class, separate from employment type", async () => {
+  assert.deepEqual(Object.values(jv.RECRUIT_CLASSES), ["管理職", "一般", "パート", "派遣", "協力業者"]);
+  for (const [recruit_class, label] of Object.entries(jv.RECRUIT_CLASSES)) {
+    const data = jv.validateVacancy({ department: "工事部", job_type: "電気工事士", recruit_class }, { today });
+    assert.equal(data.title, "工事部 電気工事士（" + label + "）");
+    assert.equal(data.employment_type, undefined);
+  }
+  const { store, marketingStore } = setup();
+  const created = await newVacancy(store, marketingStore, { recruit_class: "coop" });
+  const view = await vacancies.detail(store, created.id);
+  assert.equal(view.vacancy.recruit_class_label, "協力業者");
+  assert.equal(view.vacancy.hires, 0);
+});
+
+test("協力業者の親・掲載回の選択、別区分への変更防止、採用数から除外", async () => {
+  const { store, marketingStore } = setup({ candidates: [
+    { id: 1, is_coop: true, company_name: "架空工業", source_type: "求人", status: 6 },
+    { id: 2, is_coop: true, source_type: "紹介", status: 1 },
+    { id: 3, is_coop: false, source_type: "求人", status: 5 },
+  ] });
+  const coop = await newVacancy(store, marketingStore, { recruit_class: "coop" });
+  const ordinary = await newVacancy(store, marketingStore);
+  const post = await vacancies.addPosting(store, coop.id, { media: "Indeed", job_id: "C1", title: "架空工事" }, actor);
+  const other = await vacancies.addPosting(store, ordinary.id, { media: "Indeed", job_id: "N1", title: "一般募集" }, actor);
+  const link = (cid, value, expected_link_id = null) => postings.setCandidateLink(store, cid, { ...value, expected_link_id }, actor);
+  const last = async () => (await postings.candidateLink(store, 1)).link_id;
+  await rejectsWith(link(1, { vacancy_id: ordinary.id }), 400);
+  await rejectsWith(link(1, { posting_id: other.id }), 400);
+  await rejectsWith(link(2, { vacancy_id: coop.id }), 400);
+  await link(3, { posting_id: other.id });
+  await link(1, { vacancy_id: coop.id });
+  const { vacancy, applicants } = await vacancies.detail(store, coop.id);
+  assert.deepEqual(applicants, { total: 1, via_vacancy: 1, hires: 0 });
+  const changeClass = () => vacancies.updateVacancy(store, coop.id,
+    { ...vacancy, recruit_class: "general", expected_version: vacancy.version }, actor);
+  await rejectsWith(changeClass(), 409, "coop_linked");
+  await rejectsWith(link(1, { posting_id: post.id }), 409, "link_stale");
+  await link(1, { posting_id: post.id }, await last());
+  assert.deepEqual((await vacancies.detail(store, coop.id)).applicants, { total: 1, via_vacancy: 0, hires: 0 });
+  assert.equal((await postings.candidates(store, post.id, "applied")).candidates[0].name, "架空工業");
+  assert.equal((await postings.candidates(store, post.id, "hired")).candidates.length, 0);
+  assert.equal((await vacancies.candidates(store, coop.id, "applied")).candidates[0].selection_label, "協力業者");
+  assert.equal((await vacancies.detail(store, ordinary.id)).applicants.hires, 1);
+  await rejectsWith(changeClass(), 409, "coop_linked");
+  const move = vacancy_id => vacancies.assignPosting(store, post.id, { vacancy_id, expected_seq: 1, reason: "架空の訂正" }, actor);
+  await rejectsWith(move(ordinary.id), 409, "coop_linked");
+  await rejectsWith(move(null), 409, "coop_linked");
+  await link(1, { posting_id: null }, await last());
+  await changeClass();
+  await move(ordinary.id);
+  assert.equal((await postings.candidateLink(store, 1)).history.length, 3);
+  assert.equal((await vacancies.detail(store, coop.id)).applicants.total, 0);
+});

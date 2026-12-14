@@ -1,3 +1,14 @@
+.nks-route-tools { display: grid; gap: 8px; margin-bottom: 14px; text-align: left; }
+.nks-route-badge { display: inline-block; width: fit-content; font-size: 11px; font-weight: 700; line-height: 1.6; color: #105278; background: #e6f3fb; border-radius: 4px; padding: 1px 6px; }
+.nks-route-history { font-size: 12px; color: var(--nks-muted); overflow-wrap: anywhere; }
+.nks-route-history summary { cursor: pointer; }
+.nks-route-history > div { margin: 6px 0; }
+.nks-route-dialog { width: min(410px, calc(100% - 28px)); max-height: 90dvh; box-sizing: border-box; padding: 20px; color: var(--nks-ink); background: white; border: 1px solid var(--nks-border); border-radius: 12px; font-size: 14px; text-align: left; }
+.nks-route-dialog::backdrop { background: rgba(0,26,61,.45); }
+.nks-route-dialog h3 { margin: 0 0 12px; font-size: 17px; }
+.nks-route-dialog p { margin: 6px 0 16px; font-size: 13px; line-height: 1.6; }
+.nks-route-dialog .nks-sel-actions { margin: 14px 0 0; }
+.nks-route-tools [role=alert], .nks-route-dialog [role=alert] { color: var(--nks-red); font-size: 12px; }
 /* 選考タイムライン・共通更新モーダル */
 .nks-timeline { list-style: none; margin: 0; padding: 0; position: relative; }
 .nks-timeline-item { position: relative; display: grid; grid-template-columns: 16px 1fr; gap: 12px; padding-bottom: 16px; }
@@ -83,3 +94,15 @@
   .nks-sel-content { padding: 4px 16px 8px; }
   .nks-sel-error { margin: 12px 16px 0; }
 }
+
+.nks-plan-check {
+  box-sizing: border-box; width: min(380px, calc(100% - 24px)); margin: auto; padding: 20px;
+  border: 1px solid var(--nks-border); border-radius: 12px; text-align: left;
+  background: #fff; color: var(--nks-ink); font-size: 14px; line-height: 1.6;
+  box-shadow: 0 18px 50px rgba(0, 26, 61, .2);
+}
+.nks-plan-check::backdrop { background: rgba(0, 26, 61, .45); }
+.nks-plan-check strong { font-size: 16px; }
+.nks-plan-date { margin: 8px 0; color: #92400e; font-weight: 700; font-variant-numeric: tabular-nums; }
+.nks-plan-date time { margin-left: 4px; white-space: nowrap; }
+.nks-plan-check p { margin: 6px 0 16px; }

@@ -17,7 +17,7 @@ export const todayTokyo = (now = new Date()) => new Intl.DateTimeFormat("sv-SE",
 export const isDate = value => isMarketingDate(value);
 
 // ---------- 募集案件（親） ----------
-export const RECRUIT_CLASSES = { manager: "管理職", general: "一般", part: "パート", dispatch: "派遣" };
+export const RECRUIT_CLASSES = { manager: "管理職", general: "一般", part: "パート", dispatch: "派遣", coop: "協力業者" };
 export const VACANCY_STATUS = { open: "募集中", closed: "募集終了" };
 // 作成者が空欄の場合の表示（ログインIDは作成者名として表示しない）
 export const DEFAULT_CREATOR = "人事";

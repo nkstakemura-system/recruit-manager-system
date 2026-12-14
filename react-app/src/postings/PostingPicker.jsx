@@ -17,8 +17,9 @@ export function usePostingOptions() {
     let alive = true;
     Promise.all([postingsApi.list(), vacanciesApi.list().catch(() => null)]).then(([res, vres]) => {
       if (!alive) return;
-      const vacancies = vres?.ok && vres.data?.ready ? vres.data.vacancies : [];
-      if (res.ok && res.data?.ready) setState({ loaded: true, ready: true, postings: res.data.postings || [], media: res.data.media || MEDIA.map(m => m.name), vacancies });
+      const vacancyReady = Boolean(vres?.ok && vres.data?.ready);
+      const vacancies = vacancyReady ? vres.data.vacancies : [];
+      if (res.ok && res.data?.ready) setState({ loaded: true, ready: true, vacancyReady, postings: res.data.postings || [], media: res.data.media || MEDIA.map(m => m.name), vacancies });
       else setState(s => ({ ...s, loaded: true, ready: false }));
     }).catch(() => alive && setState(s => ({ ...s, loaded: true, ready: false })));
     return () => { alive = false; };
@@ -30,17 +31,23 @@ const visOrder = { public: 0, undefined: 1, null: 1, private: 2, ended: 3 };
 // 社内管理番号（省26001-B）がある掲載回は番号を先頭に表示する（選択欄で番号を打つと移動できる）
 export const postingOptionLabel = p => `${p.code ? p.code + " " : ""}${p.title}（${p.vacancy ? p.vacancy.title : p.category_name}）${p.visibility === "private" ? "・非公開" : p.visibility === "ended" ? "・終了" : p.visibility == null ? "・公開状態未設定" : ""}`;
 
-export default function PostingPicker({ agentName, onMediaChange, postingId, onPostingChange, options, labelStyle, inputStyle }) {
+export default function PostingPicker({ agentName, onMediaChange, postingId, onPostingChange, options, labelStyle, inputStyle, coop = false }) {
   const selected = mediaKey(agentName);
   const list = [...options.media];
   if (selected && !list.includes(selected)) list.push(selected);
   const [other, setOther] = useState(false);
-  const candidates = options.postings
+  if (coop && !options.vacancyReady) {
+    return <div className="nks-inline-note">募集案件を取得できないため、協力業者の求人は選択できません。</div>;
+  }
+  const vacancies = (options.vacancies || []).filter(v => !coop || v.recruit_class === "coop");
+  const coopIds = coop && new Set(vacancies.map(v => v.id));
+  const postings = coop ? options.postings.filter(p => coopIds.has(p.vacancy?.id)) : options.postings;
+  const candidates = postings
     .filter(p => selected && mediaKey(p.media) === selected)
     .sort((a, b) => (visOrder[a.visibility] ?? 1) - (visOrder[b.visibility] ?? 1) || Number(a.id) - Number(b.id));
   const vacancyChoice = postingId && String(postingId).startsWith("v:") ? String(postingId).slice(2) : null;
-  const current = postingId && !vacancyChoice ? options.postings.find(p => p.id === String(postingId)) : null;
-  const vacancyOptions = (options.vacancies || []).filter(v => v.status === "open" || v.id === vacancyChoice);
+  const current = postingId && !vacancyChoice ? postings.find(p => p.id === String(postingId)) : null;
+  const vacancyOptions = vacancies.filter(v => v.status === "open" || v.id === vacancyChoice);
   const mismatch = current && !candidates.some(p => p.id === current.id);
   const rawDiffers = agentName && selected && agentName.trim() !== selected;
   return (
@@ -76,7 +83,7 @@ export default function PostingPicker({ agentName, onMediaChange, postingId, onP
       {rawDiffers && <div className="nks-inline-note">登録済みの媒体名「{agentName}」は「{selected}」として表示しています（保存されている値は変更しません）。</div>}
       {options.linkError && <div className="nks-inline-note">求人のひも付けを読み込めなかったため、求人は選択できません。画面を再読み込みしてください。</div>}
       {options.ready && (
-        <label style={labelStyle}>求人（任意）
+        <label style={labelStyle}>{coop ? "協力業者の求人（任意）" : "求人（任意）"}
           <select name="job_posting" value={postingId || ""} style={inputStyle} onChange={e => onPostingChange(e.target.value)} disabled={!selected && !current && !vacancyOptions.length}>
             <option value="">該当求人なし・不明</option>
             {mismatch && <option value={current.id}>{postingOptionLabel(current)}・媒体「{mediaKey(current.media)}」</option>}

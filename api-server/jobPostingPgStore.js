@@ -37,7 +37,8 @@ const READ_SQL = {
       source_meta, NULL::jsonb AS daily, reason, actor, ${tokyo("created_at")}
     FROM public.job_marketing_records ORDER BY id`,
   candidates: `SELECT id::text AS id, name_kanji, to_char(applied_at, 'YYYY-MM-DD') AS applied_at, status::text AS status, decline_reason,
-      is_coop, is_deleted, source_type, agent_name
+      is_coop, company_name, is_deleted, source_type, agent_name,
+      (to_jsonb(candidates) #>> '{route_state,moves,0,from_coop}')::boolean AS origin_coop
     FROM public.candidates`,
   // vacancy_id（募集案件だけのひも付け・migration 006）は列が無いDBでも NULL として読む（to_jsonb で列の有無を問わない）
   links: `SELECT id::text AS id, candidate_id::text AS candidate_id, seq, posting_id::text AS posting_id, (to_jsonb(l) ->> 'vacancy_id') AS vacancy_id,
@@ -137,7 +138,9 @@ function createPgJobPostingStore(db, marketingStore) {
         );
       },
       async getCandidate(id, { lock } = {}) {
-        const result = await client.query(`SELECT id::text AS id, is_coop, source_type FROM public.candidates WHERE id = $1${lock ? " FOR UPDATE" : ""}`, [id]);
+        const result = await client.query(`SELECT id::text AS id,
+          COALESCE((to_jsonb(candidates) #>> '{route_state,moves,0,from_coop}')::boolean, is_coop) AS is_coop,
+          source_type FROM public.candidates WHERE id = $1${lock ? " FOR UPDATE" : ""}`, [id]);
         const row = result.rows[0];
         return row ? { id: row.id, is_coop: row.is_coop === true, source_type: row.source_type ?? null } : null;
       },
@@ -145,7 +148,8 @@ function createPgJobPostingStore(db, marketingStore) {
       async listCandidatesBasic() {
         const result = await client.query(
           `SELECT id::text AS id, name_kanji, to_char(applied_at, 'YYYY-MM-DD') AS applied_at, status::text AS status, decline_reason,
-            is_coop, is_deleted, source_type, agent_name
+            is_coop, company_name, is_deleted, source_type, agent_name,
+      (to_jsonb(candidates) #>> '{route_state,moves,0,from_coop}')::boolean AS origin_coop
           FROM public.candidates`,
         );
         return result.rows.map(r => ({ ...r, is_coop: r.is_coop === true, is_deleted: r.is_deleted === true }));

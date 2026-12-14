@@ -460,15 +460,19 @@ try {
     dialogs.some(m => m.includes("応募経路の種別の変更は、画面を読み込み直してから")) && c10.source_type === "求人" && (await api("/api/candidates/900010/job-posting")).data.current?.title === AIR, dialogs.join(" | "));
   await evaluate(`window.fetch = window.__realFetch; true`);
 
-  // 協力業者へ切り替えて保存：同じ保存でひも付けを外し、履歴に残す（P2-02）
+  // 社員求人から協力業者へ移行しても受付時の求人は残す。
   await go(app + "/candidates/900001?view=detail", "!!document.querySelector('.nks-posting-link')", "linked candidate");
-  await evaluate(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("協力業者へ切替")).click()`);
-  await sleep(300);
+  const originalLink = (await api("/api/candidates/900001/job-posting")).data;
+  await evaluate(`__click("協力業者へ移行")`);
+  await waitFor(`!!document.querySelector(".nks-route-dialog[open]")`, "confirm transfer");
+  await evaluate(`__click("移行を確定",document.querySelector(".nks-route-dialog"))`);
+  await waitFor(`!!document.querySelector(".nks-route-badge")`, "transferred");
   await evaluate(`__click("この内容を保存する")`);
   await sleep(800);
   const c1 = (await api("/api/candidates/900001")).data;
   const l1 = (await api("/api/candidates/900001/job-posting")).data;
-  ok("協力業者へ切り替えて保存すると、同じ保存でひも付けを外す（理由「協力業者に変更」）", c1.is_coop === true && l1.current === null && l1.history[0]?.reason === "協力業者に変更", `${c1.is_coop} / ${l1.history[0]?.reason}`);
+  ok("協力業者へ移行後の通常保存でも元の求人を保持", c1.is_coop === true && c1.origin_coop === false &&
+    originalLink.link_id && originalLink.link_id === l1.link_id && originalLink.current.id === l1.current.id);
 
   // 8-4. 求人分析：CAD本社・ときがわのタブ切替と、無料／有料比較の表示条件（架空の実績をプレビューのAPIで登録）
   const mk0 = await api("/api/job-marketing");

@@ -63,7 +63,7 @@ function serverHarness(mode = "development", rows = [], respond = null, customDb
       if (name === "./auth") return { createAuth: () => ({ install() {}, requireSession() {}, requireMeeting() {} }) };
       if (name === "./db") return db;
       if (name === "./offerDate") return offerModule;
-      if (["./selectionFlow", "./selectionService", "./selectionPgStore", "./dashboardFacts", "./contactService", "./jobMarketingService", "./jobMarketingPgStore", "./jobPostingService", "./jobPostingPgStore", "./jobVacancyService", "./jobVacancyPgStore"].includes(name)) return requireLocal("." + name);
+      if (["./candidateRoute", "./selectionFlow", "./selectionService", "./selectionPgStore", "./dashboardFacts", "./contactService", "./jobMarketingService", "./jobMarketingPgStore", "./jobPostingService", "./jobPostingPgStore", "./jobVacancyService", "./jobVacancyPgStore"].includes(name)) return requireLocal("." + name);
       if (name === "dotenv") return { config() {} };
       if (name === "path") return path;
       throw new Error("Unexpected dependency: " + name);
@@ -187,7 +187,7 @@ const { SELECTION_OWNED_FIELDS } = requireLocal("../selectionFlow");
 // 選考履歴テーブルあり（ready）＋ 対象応募者が個人応募か協力業者か
 const managedHarness = (isCoop) => serverHarness("development", [], sql => {
   if (/to_regclass/.test(sql)) return [{ ready: true }];
-  if (/^SELECT is_coop FROM candidates/.test(sql)) return [{ is_coop: isCoop }];
+  if (/^SELECT is_coop, .* AS route_state FROM candidates/.test(sql)) return [{ is_coop: isCoop }];
   return [];
 });
 
@@ -273,7 +273,7 @@ test("candidate list keeps the existing status label for legacy received records
 // isCoop: 現在の管理種別（undefined は応募者なし） / history: 選考履歴の有無 / ready: 選考履歴テーブルの有無
 const coopHarness = ({ isCoop = false, history = false, ready = true } = {}) => serverHarness("development", [], sql => {
   if (/to_regclass/.test(sql)) return [{ ready }];
-  if (/^SELECT is_coop FROM candidates/.test(sql)) return isCoop === undefined ? [] : [{ is_coop: isCoop }];
+  if (/^SELECT is_coop, .* AS route_state FROM candidates/.test(sql)) return isCoop === undefined ? [] : [{ is_coop: isCoop }];
   if (/^SELECT EXISTS \(SELECT 1 FROM public\.candidate_selection_events/.test(sql)) return [{ found: history }];
   return [];
 });
@@ -380,7 +380,7 @@ function lockingDb({ locking = true } = {}) {
       while (owner && owner !== conn) await new Promise(resolve => waiters.push(resolve));
       owner = conn;
     }
-    if (/^SELECT is_coop FROM candidates/.test(sql)) return { rows: [{ is_coop: state.candidate.is_coop }] };
+    if (/^SELECT is_coop, .* AS route_state FROM candidates/.test(sql)) return { rows: [{ is_coop: state.candidate.is_coop }] };
     if (/^SELECT EXISTS/.test(sql)) return { rows: [{ found: state.events.length > 0 }] };
     if (/FROM public\.candidates WHERE id/.test(sql)) return { rows: [{ ...state.candidate }] };
     if (/FROM public\.candidate_selection_events WHERE candidate_id/.test(sql)) return { rows: state.events.map(e => ({ ...e })) };

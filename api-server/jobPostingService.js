@@ -27,8 +27,9 @@ async function ensureReady(store) {
 
 // ---------- 選考状態（採用数の判定） ----------
 
-// 応募者の現在の選考状態。log は選考履歴（seq 順）。協力業者は対象外（呼び出し元で除外）
+// 応募者の現在の選考状態。協力業者の進捗は社員の選考・採用数と分ける。
 function selectionState(candidate, log = []) {
+  if (candidate.is_coop === true) return { kind: null, label: "協力業者", hired: false };
   if (log.length) {
     const steps = flow.effectiveSteps(log);
     const last = steps[steps.length - 1];
@@ -101,7 +102,6 @@ function applicantsByPosting({ candidates, links, selectionEvents }) {
   const logs = groupEvents(selectionEvents);
   const byPosting = new Map();
   for (const c of candidates) {
-    if (c.is_coop === true) continue;
     const link = linkOf.get(String(c.id));
     if (!link || link.posting_id == null) continue;
     const state = selectionState(c, logs.get(String(c.id)) || []);
@@ -262,7 +262,7 @@ async function candidates(store, id, kind) {
     if (!posting) throw p.postingError(404, "求人が見つかりません");
     const people = applicantsByPosting(data).get(String(posting.id)) || [];
     const list = people.filter(x => kind === "applied" || x.state.hired).map(({ candidate: c, state }) => ({
-      id: String(c.id), name: c.name_kanji || "（氏名未登録）", applied_date: flow.ymd(c.applied_at),
+      id: String(c.id), name: (c.is_coop && c.company_name) || c.name_kanji || "（氏名未登録）", applied_date: flow.ymd(c.applied_at),
       source_type: c.source_type || null, agent_name: c.agent_name || null, selection_label: state.label, hired: state.hired, archived: c.is_deleted === true,
     })).sort((a, b) => String(b.applied_date || "").localeCompare(String(a.applied_date || "")) || Number(b.id) - Number(a.id));
     return { posting_id: String(posting.id), kind, candidates: list };
@@ -394,6 +394,18 @@ async function candidateLink(store, candidateId) {
   }
 }
 
+// 会社・個人事業主は、協力業者募集の親またはその時点で所属する掲載回だけを選べる。
+async function isCoopTarget(tx, postingId, vacancyId) {
+  if (!tx.listVacancyLinks || !tx.getVacancy) return false;
+  await tx.lock(); // 親の区分変更・掲載回の移動と同時に確定させない
+  let id = vacancyId;
+  if (postingId != null) {
+    const { currentVacancyOf } = await import("../shared/jobVacancies.mjs");
+    id = currentVacancyOf(await tx.listVacancyLinks()).get(String(postingId))?.vacancy_id;
+  }
+  return id != null && (await tx.getVacancy(id))?.recruit_class === "coop";
+}
+
 // 応募者の保存（基本情報のPUT・新規登録のPOST）と同じトランザクション内で呼ぶ。応募者の行はロック済みであること。
 // candidate: { id, is_coop, source_type }（保存後の値。source_type を持たない場合は応募経路の確認をしない）
 // value: { posting_id: 求人ID | null（該当求人なし・不明）, expected_link_id: 画面で表示していた現在のひも付け（無ければ null）, reason }
@@ -406,12 +418,12 @@ async function applyLink(tx, candidate, value, actor) {
   if (postingId != null && vacancyId != null) throw p.postingError(400, "掲載回と募集案件は、どちらか一方を選択してください");
   if (vacancyId != null && (typeof tx.listVacancies !== "function" || !/^\d+$/.test(vacancyId))) throw p.postingError(400, "募集案件の選択が正しくありません");
   const target = postingId ?? vacancyId;
-  // 協力業者は求人にひも付けない（外す操作だけは受け付ける）
-  if (candidate.is_coop === true && target != null) throw p.postingError(400, "協力業者は求人にひも付けできません");
   // 求人を選べるのは、応募経路の種別が「求人」の場合だけ
   if (target != null && Object.hasOwn(candidate, "source_type") && candidate.source_type !== "求人")
     throw p.postingError(400, "求人を選べるのは、応募経路の種別が「求人」の場合だけです");
   if (postingId != null && !/^\d+$/.test(postingId)) throw p.postingError(400, "求人の選択が正しくありません");
+  if (candidate.is_coop === true && target != null && !(await isCoopTarget(tx, postingId, vacancyId)))
+    throw p.postingError(400, "協力業者には、募集区分が「協力業者」の求人を選択してください");
   const reason = value.reason == null ? null : String(value.reason).trim().slice(0, 500) || null;
   const links = (await tx.listLinks()).filter(l => String(l.candidate_id) === String(candidate.id));
   const last = links.reduce((max, l) => Number(l.seq) > Number(max?.seq || 0) ? l : max, null);
@@ -428,7 +440,7 @@ async function applyLink(tx, candidate, value, actor) {
 }
 
 // 保存後の応募者の状態とひも付けの整合（PUTのトランザクション内、ひも付けの保存の後に呼ぶ）。
-// 協力業者、または応募経路の種別が「求人」以外になるのに求人へのひも付けが残る場合は、保存しない（409）。
+// 応募経路や管理種別と整合しない求人へのひも付けが残る場合は、保存しない（409）。
 // 新しい画面は、この場合ひも付けを外す指定（posting_id: null）を同時に送る。ひも付けを読み込めていない画面・古い画面からは保存できない。
 async function assertLinkConsistent(tx, candidate) {
   const p = await lib();
@@ -436,7 +448,8 @@ async function assertLinkConsistent(tx, candidate) {
   const links = (await tx.listLinks()).filter(l => String(l.candidate_id) === String(candidate.id));
   const last = links.reduce((max, l) => Number(l.seq) > Number(max?.seq || 0) ? l : max, null);
   if (!last || (last.posting_id == null && last.vacancy_id == null)) return;
-  throw p.postingError(409, "この応募者は求人にひも付いているため、" + (candidate.is_coop === true ? "協力業者への変更" : "応募経路の種別の変更")
+  if (candidate.source_type === "求人" && candidate.is_coop && await isCoopTarget(tx, last.posting_id, last.vacancy_id)) return;
+  throw p.postingError(409, "この応募者は求人にひも付いているため、" + (candidate.source_type === "求人" ? "協力業者への変更" : "応募経路の種別の変更")
     + "は、画面を読み込み直してから保存してください（ひも付けは外され、履歴に残ります）。今回の保存は行っていません", { code: "link_required" });
 }
 

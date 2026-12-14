@@ -59,7 +59,6 @@ function applicantsByVacancy(data, v) {
   for (const list of logs.values()) list.sort((a, b) => Number(a.seq) - Number(b.seq));
   const by = new Map();
   for (const c of data.candidates) {
-    if (c.is_coop === true) continue;
     const link = linkOf.get(String(c.id));
     if (!link) continue;
     const vacancyId = link.posting_id != null ? postingVac.get(String(link.posting_id))?.vacancy_id ?? null : link.vacancy_id ?? null;
@@ -161,7 +160,7 @@ async function candidates(store, id, kind) {
   return {
     vacancy_id: String(id), kind,
     candidates: people.filter(x => kind === "applied" || x.state.hired).map(({ candidate: c, state, link, via }) => ({
-      id: String(c.id), name: c.name_kanji || "（氏名未登録）", applied_date: flow.ymd(c.applied_at), source_type: c.source_type || null, agent_name: c.agent_name || null,
+      id: String(c.id), name: (c.is_coop && c.company_name) || c.name_kanji || "（氏名未登録）", applied_date: flow.ymd(c.applied_at), source_type: c.source_type || null, agent_name: c.agent_name || null,
       selection_label: state.label, hired: state.hired, archived: c.is_deleted === true,
       target: via === "posting" ? { posting_id: String(link.posting_id), title: titles.get(String(link.posting_id)) || null } : null,
     })).sort((a, b) => String(b.applied_date || "").localeCompare(String(a.applied_date || "")) || Number(b.id) - Number(a.id)),
@@ -246,6 +245,22 @@ async function lockedVacancy(tx, v, id, expectedVersion) {
 }
 const nextEventSeq = async (tx, id) => seqOf(await tx.listVacancyEvents(), "vacancy_id", id) + 1;
 
+// ひも付けは履歴の最新行だけが有効。協力業者の応募を一般求人に移したり、黙って解除したりしない。
+async function protectCoopLinks(tx, v, { vacancyId, postingId }) {
+  const current = postingsService.currentLinks(await tx.listLinks());
+  const parents = vacancyId ? v.currentVacancyOf(await tx.listVacancyLinks()) : null;
+  const ids = new Set();
+  for (const link of current.values()) {
+    const related = postingId
+      ? String(link.posting_id) === String(postingId)
+      : String(link.vacancy_id ?? parents.get(String(link.posting_id))?.vacancy_id) === String(vacancyId);
+    if (related) ids.add(String(link.candidate_id));
+  }
+  if (ids.size && (await tx.listCandidatesBasic()).some(c => (c.origin_coop ?? c.is_coop) && ids.has(String(c.id)))) {
+    throw v.vacancyError(409, "協力業者の応募が紐づいています。先に応募者の求人を変更または解除してください", { code: "coop_linked" });
+  }
+}
+
 async function updateVacancy(store, id, body, actor) {
   const [v] = await ensureReady(store);
   const value = v.validateVacancy(body, { today: v.todayTokyo() });
@@ -254,6 +269,9 @@ async function updateVacancy(store, id, body, actor) {
     const row = await lockedVacancy(tx, v, id, Number(body?.expected_version));
     // 求人分析の職種（旧・職種別分析の集計先）は作成時に決めたまま変えない（職種名を編集しても、既存・新規の掲載回の集計先は同じ）
     value.category_id = String(row.category_id);
+    if (row.recruit_class === "coop" && value.recruit_class !== "coop") {
+      await protectCoopLinks(tx, v, { vacancyId: row.id });
+    }
     const diff = v.vacancyDiff(row, value);
     if (!diff) throw v.vacancyError(400, "変更がありません");
     const updated = await tx.updateVacancy(row.id, Number(row.version), { ...value, status: row.status });
@@ -428,14 +446,17 @@ async function assignPosting(store, postingId, body, actor) {
     if ((cur?.vacancy_id ?? null) === target) throw v.vacancyError(400, "所属に変更がありません");
     if (target == null && !reason) throw v.vacancyError(400, "所属を解除する理由を入力してください");
     if (cur && !reason) throw v.vacancyError(400, "所属を変更する理由を入力してください（訂正の履歴に残ります）");
+    const vacancy = target == null ? null : await tx.getVacancy(target);
     if (target != null) {
-      const vacancy = await tx.getVacancy(target);
       if (!vacancy) throw v.vacancyError(404, "募集案件が見つかりません");
       if (String(vacancy.category_id) !== String(posting.category_id) && body?.confirm_category !== true) {
         const cats = await tx.listCategories();
         const name = id => cats.find(c => String(c.id) === String(id))?.name || "不明";
         throw v.vacancyError(409, `この掲載回の旧職種は「${name(posting.category_id)}」、募集案件の職種は「${name(vacancy.category_id)}」です。所属させても、旧・職種別分析では従来の「${name(posting.category_id)}」のまま集計されます（実績の職種は変更しません）。確認してから所属させてください`, { code: "category_mismatch" });
       }
+    }
+    if (cur?.vacancy_id && vacancy?.recruit_class !== "coop") {
+      await protectCoopLinks(tx, v, { postingId: posting.id });
     }
     await tx.insertVacancyLink({ posting_id: posting.id, seq: seq + 1, vacancy_id: target, reason: reason || "既存の求人原稿の移行", actor });
     // 番号の無い掲載回（既存の未所属の求人）は、所属させた募集案件で採番する。番号がある掲載回は訂正しても変えない

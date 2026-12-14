@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import SelectionTimeline, { SelectionHistory } from "./SelectionTimeline";
 import { selectionApi, isFourDigitDate, todayTokyo, MIN_DATE, MAX_DATE } from "./selectionApi";
+import { usePlanCheck } from "./usePlanCheck";
 import "./selection.css";
 
 const ENDING = new Set(["declined", "no_contact", "rejected"]);
@@ -18,6 +19,7 @@ function DateInput({ value, onChange, id }) {
 // 個人応募の共通更新モーダル（一覧・詳細の両方から開く）。協力業者は従来の ProgressModal を使う。
 export default function SelectionModal({ candidate, onClose, onChanged, onUnavailable }) {
   const id = candidate?.id;
+  const [checkPlans, planDialog] = usePlanCheck();
   const [view, setView] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -96,20 +98,22 @@ export default function SelectionModal({ candidate, onClose, onChanged, onUnavai
     }
   };
 
-  const submitAdd = () => {
+  const submitAdd = async () => {
     if (!isFourDigitDate(adding.event_date)) return setError(DATE_ERROR);
     if (adding.requires_note && !adding.note.trim()) return setError("辞退理由を入力してください");
-    if (view.applied_date && adding.event_date < view.applied_date &&
-      !window.confirm("受付日より前の日付です。このまま登録しますか？")) return;
+    if (!await checkPlans([{ kind: adding.kind, stage: adding.stage_number, date: adding.event_date }], {
+      beforeApplied: Boolean(view.applied_date && adding.event_date < view.applied_date),
+    })) return;
     if (adding.confirm && !window.confirm(adding.confirm)) return;
     if (!adding.confirm && ENDING.has(adding.kind) && !window.confirm(`「${adding.label}」として選考を終了します。よろしいですか？`)) return;
     const { kind, event_date, note, attendee } = adding;
     run(v => selectionApi.addStep(id, { ...v, kind, event_date, note, attendee }));
   };
 
-  const submitCorrection = () => {
+  const submitCorrection = async record => {
     if (!isFourDigitDate(editing.event_date)) return setError(DATE_ERROR);
     const { id: eventId, event_date, note, attendee, reason } = editing;
+    if (!await checkPlans([{ kind: record.kind, stage: record.stage_number, date: event_date, previous: record.event_date }])) return;
     run(v => selectionApi.correct(id, eventId, { ...v, event_date, note, attendee, reason }));
   };
 
@@ -162,7 +166,7 @@ export default function SelectionModal({ candidate, onClose, onChanged, onUnavai
           </label>
           <div className="nks-sel-buttons">
             <button type="button" className="nks-sel-btn" disabled={busy} onClick={() => setEditing(null)}>キャンセル</button>
-            <button type="button" className="nks-sel-btn nks-sel-btn-primary" disabled={busy} onClick={submitCorrection}>訂正を記録</button>
+            <button type="button" className="nks-sel-btn nks-sel-btn-primary" disabled={busy} onClick={() => submitCorrection(record)}>訂正を記録</button>
           </div>
         </div>
       );
@@ -209,6 +213,7 @@ export default function SelectionModal({ candidate, onClose, onChanged, onUnavai
 
   return (
     <div className="nks-sel-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) requestClose(); }}>
+      {planDialog}
       <div className="nks-sel-modal" role="dialog" aria-modal="true" aria-labelledby="nks-sel-title">
         <header className="nks-sel-header">
           <h3 id="nks-sel-title">選考の更新：{candidate.name_kanji}様</h3>

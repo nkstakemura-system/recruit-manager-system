@@ -12,7 +12,10 @@ import {
 } from "react-router-dom";
 import RecruitmentStats from "./RecruitmentStats";
 import SelectionModal from "./selection/SelectionModal";
+import { usePlanCheck } from "./selection/usePlanCheck";
+import { legacyPlans } from "../../shared/plannedDates.mjs";
 import SelectionTimeline from "./selection/SelectionTimeline";
+import RouteTransfer, { RouteBadge } from "./selection/RouteTransfer";
 import Dashboard from "./dashboard/PeriodDashboard";
 import JobMarketing from "./marketing/JobMarketing";
 import JobPostings from "./postings/JobPostings";
@@ -342,7 +345,7 @@ const ProgressStatus = ({ candidate, s }) => {
     ? {
         1: "受付",
         2: "連絡待ち",
-        9: c.subcontract_status || "終了",
+        9: c.subcontract_status || "完了",
       }
     : {
         1: "受付",
@@ -511,6 +514,14 @@ const SourceTypeFields = ({ value, onChange, picker }) => (
 // --- 詳細・選考入力画面 ---
 const CandidateDetail = () => {
   const { id } = useParams();
+  const [revision, setRevision] = useState(0);
+  // 移行確定時だけ詳細全体を取り直し、旧区分の入力状態を新しい区分へ混ぜない。
+  return <DetailForm key={id + "-" + revision} onTransferred={() => setRevision(n => n + 1)} />;
+};
+
+const DetailForm = ({ onTransferred }) => {
+  const { id } = useParams();
+  const dirty = React.useRef(false);
   const navigate = useNavigate();
   const location = useLocation();
   const [loading, setLoading] = useState(true);
@@ -553,12 +564,13 @@ const CandidateDetail = () => {
   const [selView, setSelView] = useState(null);
   const [selOpen, setSelOpen] = useState(false);
   const [selUnavailable, setSelUnavailable] = useState(false);
+  const [checkPlans, planDialog] = usePlanCheck();
   const [legacyProgress, setLegacyProgress] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     apiFetch(`/api/candidates/${id}`)
-      .then((res) => res.json())
+      .then((res) => { if (!res.ok) throw new Error(); return res.json(); })
       .then((d) => {
         setCand(d);
         const fmtDt = (str) => (str ? str.split("T")[0] : "");
@@ -586,7 +598,7 @@ const CandidateDetail = () => {
         setFam(d.family || []);
         setLoading(false);
       })
-      .catch(() => alert("取得失敗"));
+      .catch(() => setLoading("failed"));
   }, [id]);
 
   const candIsCoop = cand?.is_coop === true;
@@ -596,7 +608,7 @@ const CandidateDetail = () => {
     setPostingLink({ ...res.data, error: false });
     setPostingChoice(choiceOf(res.data));
   }).catch(() => setPostingLink({ ready: false, error: true, link_id: null, current: null, history: [] })), [id]);
-  useEffect(() => { if (candLoaded && !candIsCoop) loadPostingLink(); }, [candLoaded, candIsCoop, loadPostingLink]);
+  useEffect(() => { if (candLoaded) loadPostingLink(); }, [candLoaded, candIsCoop, loadPostingLink]);
   useEffect(() => {
     if (!candLoaded || candIsCoop) return;
     let active = true;
@@ -646,8 +658,8 @@ const CandidateDetail = () => {
       n[idx][fld] = val;
       return n;
     });
-  const addArr = (setter, obj) => setter((p) => [...p, obj]);
-  const rmArr = (setter, idx) => setter((p) => p.filter((_, i) => i !== idx));
+  const addArr = (setter, obj) => { dirty.current = true; setter((p) => [...p, obj]); };
+  const rmArr = (setter, idx) => { dirty.current = true; setter((p) => p.filter((_, i) => i !== idx)); };
 
   const calcYears = (start, end) => {
     if (!start) return "";
@@ -661,6 +673,7 @@ const CandidateDetail = () => {
     const nextMode = !f.is_coop;
     const modeName = nextMode ? "協力業者" : "個人応募";
     if (window.confirm(`この応募者を「${modeName}」に切り替えますか？`)) {
+      setPostingChoice(nextMode === candIsCoop ? choiceOf(postingLink) : "");
       setF({ ...f, is_coop: nextMode });
       alert(
         `【注意】管理種別を「${modeName}」に変更しました。氏名の右（${nextMode ? "会社名" : "フリガナ"}欄）を正しく入力し直してください。`,
@@ -681,6 +694,8 @@ const CandidateDetail = () => {
       alert(`入力内容を確認してください。\n${inputErrors.join("\n")}`);
       return;
     }
+
+    if (cand.is_coop && !await checkPlans(legacyPlans({ ...f, ...currentOverrides }, cand))) return;
 
     // 紹介料の自動経費計上ロジック
     if (
@@ -739,13 +754,13 @@ const CandidateDetail = () => {
       // 求人のひも付けは、変更したときだけ送る（送らなければ現在のひも付けを保持する）。
       // 応募経路の種別を「求人」以外に変えた場合は、ひも付けを外す（履歴は残る）
       delete payload.job_posting;
-      // 協力業者へ変更する場合も、ひも付けを外す（保存後にひも付けが残る保存はサーバーが409で止める）
-      if (postingLink.ready && !isCoopRecord) {
-        const desired = !payload.is_coop && payload.source_type === "求人" ? (postingChoice || null) : null;
+      // 協力業者は協力業者求人だけを選択できる。選択先の親は保存時にもサーバーで検証する。
+      if (postingLink.ready) {
+        const desired = payload.source_type === "求人" ? (postingChoice || null) : null;
         const saved = choiceOf(postingLink) || null;
         if (desired !== saved) payload.job_posting = {
           ...linkValue(desired), expected_link_id: postingLink.link_id,
-          reason: saved && payload.is_coop ? "協力業者に変更" : saved && payload.source_type !== "求人" ? "応募経路の種別を変更" : null,
+          reason: saved && Boolean(payload.is_coop) !== isCoopRecord ? "管理種別を変更" : saved && payload.source_type !== "求人" ? "応募経路の種別を変更" : null,
         };
       }
       const res = await apiFetch(`/api/candidates/${id}`, {
@@ -754,6 +769,7 @@ const CandidateDetail = () => {
         body: JSON.stringify(payload),
       });
       if (res.ok) {
+        dirty.current = false;
         alert("データを保存・更新しました");
         setShowRetireInput(false);
         setEditingSource(false);
@@ -762,7 +778,7 @@ const CandidateDetail = () => {
         // 次回の保存で送る項目と、個人応募の選考情報の読み込みを変更後の種別に合わせる
         setCand((previous) => ({
           ...previous,
-          ...(isCoopRecord ? { status: payload.status } : {}),
+          ...(isCoopRecord ? { status: payload.status, expected_join_date: payload.expected_join_date } : {}),
           is_coop: Boolean(payload.is_coop),
           source_type: payload.source_type, agent_name: payload.agent_name, introducer_fee: payload.introducer_fee,
         }));
@@ -799,7 +815,9 @@ const CandidateDetail = () => {
         <input
           type="date"
           max="9999-12-31"
+          min="1000-01-01"
           name={dateKey}
+          disabled={dateKey === "applied_at" && Boolean(cand.route_count)}
           value={f[dateKey] || ""}
           onChange={hChg}
           style={{ ...s.inp, padding: "4px", fontSize: "12px", width: "130px", margin: 0 }}
@@ -808,6 +826,7 @@ const CandidateDetail = () => {
     </div>
   );
 
+  if (loading === "failed") return <div style={s.main}>詳細を取得できませんでした。<button type="button" onClick={onTransferred}>再読込</button></div>;
   if (loading) return <div style={s.main}>読込中...</div>;
 
   const isJoined = f.status === "6";
@@ -815,8 +834,11 @@ const CandidateDetail = () => {
 
   return (
     <WarekiErrorContext.Provider value={reportWareki}>
+    {planDialog}
     <div style={s.main}>
-      <div style={{ maxWidth: "1200px" }}>
+      <div style={{ maxWidth: "1200px" }} onChangeCapture={e => {
+        if (!e.target.closest("dialog")) dirty.current = true;
+      }}>
         {/* タブ・ヘッダー */}
         <div
           className="nks-detail-head"
@@ -835,7 +857,9 @@ const CandidateDetail = () => {
         >
           <div style={{ paddingBottom: "10px" }}>
             <button
-              onClick={() => navigate(returnTo || "/candidates", returnTo && typeof location.state?.listFrom === "string" ? { state: { from: location.state.listFrom } } : undefined)}
+              onClick={() => navigate(returnTo || "/candidates", returnTo && typeof location.state?.listFrom === "string"
+                ? { state: { from: location.state.listFrom } }
+                : !returnTo && cand.is_coop && cand.route_count ? { state: { tab: "coop" } } : undefined)}
               style={{ ...s.actBtn, padding: "8px 16px", fontSize: "14px" }}
             >
               {returnTo ? `← ${location.state?.fromLabel || "求人一覧へ戻る"}` : "← 一覧へ戻る"}
@@ -902,8 +926,9 @@ const CandidateDetail = () => {
               {f.name_kana}
             </div>
 
-            {/* 切替ボタン */}
-            <button
+            {cand.route_version ? (
+              <RouteTransfer candidate={cand} dirty={dirty} onDone={onTransferred} />
+            ) : !selView?.stored && <button
               onClick={handleToggleCoop}
               style={{
                 ...s.actBtn,
@@ -915,7 +940,7 @@ const CandidateDetail = () => {
               }}
             >
               {isCoop ? "➡ 個人応募へ切替" : "➡ 協力業者へ切替"}
-            </button>
+            </button>}
 
             {!isCoop && (
               <div
@@ -1020,7 +1045,7 @@ const CandidateDetail = () => {
                     color: thm.txt,
                   }}
                 >
-                  選考タイムライン (日付編集)
+                  {cand.route_count ? "協力業者の進捗" : "選考タイムライン (日付編集)"}
                 </strong>
               )}
               {!isCoop && !selUnavailable && (
@@ -1067,7 +1092,7 @@ const CandidateDetail = () => {
                           color: thm.dng,
                         }}
                       >
-                        終了 / 不採用
+                        {isCoop ? "完了" : "終了 / 不採用"}
                       </div>
                       <div
                         style={{
@@ -1183,7 +1208,7 @@ const CandidateDetail = () => {
                 {!isCoop && <EmploymentFields value={f} onChange={hChg} />}
                 <section className="nks-source-detail">
                   <div className="nks-section-heading">
-                    <strong>応募経路</strong>
+                    <strong>{cand.route_count ? "受付時の応募経路" : "応募経路"}</strong>
                     <button type="button" style={s.actBtn} onClick={() => {
                       if (editingSource) {
                         setF(previous => ({ ...previous, source_type: cand?.source_type || "", agent_name: cand?.agent_name || "", introducer_fee: cand?.introducer_fee || "" }));
@@ -1196,8 +1221,8 @@ const CandidateDetail = () => {
                   </div>
                   {editingSource ? (
                     <>
-                      <SourceTypeFields value={f} onChange={hChg} picker={!isCoop && postingOptions.loaded ? (
-                        <PostingPicker agentName={f.agent_name} options={{ ...postingOptions, ready: postingOptions.ready && postingLink.ready, linkError: postingOptions.ready && postingLink.error }} postingId={postingChoice}
+                      <SourceTypeFields value={f} onChange={hChg} picker={postingOptions.loaded ? (
+                        <PostingPicker coop={cand.origin_coop ?? isCoop} agentName={f.agent_name} options={{ ...postingOptions, ready: postingOptions.ready && postingLink.ready, linkError: postingOptions.ready && postingLink.error }} postingId={postingChoice}
                           onMediaChange={value => setF(previous => ({ ...previous, agent_name: value }))} onPostingChange={setPostingChoice}
                           labelStyle={{ ...s.lbl, display: "block", marginBottom: "10px" }} inputStyle={{ ...s.inp, marginTop: "6px" }} />
                       ) : null} />
@@ -2286,6 +2311,7 @@ const CandidateDetail = () => {
 
 // --- 進捗モーダル（協力業者、および選考履歴テーブル未作成時の個人応募） ---
 const ProgressModal = ({ cand, onClose, onUpdate }) => {
+  const [checkPlans, planDialog] = usePlanCheck();
   const [f, setF] = useState({
     status: "1",
     decline_reason: "",
@@ -2339,6 +2365,8 @@ const ProgressModal = ({ cand, onClose, onUpdate }) => {
         contact_history: contactHist,
         ...(overrideData || {}),
       };
+
+      if (!cand.is_coop && !await checkPlans(legacyPlans(payload, cand))) return;
 
       // ★協力業者フローの自動完了ロジック
       // ステータスが「2 (担当者設定)」で、担当者名が入力されていれば「9 (完了)」に書き換えて保存
@@ -2421,6 +2449,7 @@ const ProgressModal = ({ cand, onClose, onUpdate }) => {
         zIndex: 1000,
       }}
     >
+      {planDialog}
       <div
         style={{
           background: thm.crd,
@@ -2475,11 +2504,12 @@ const ProgressModal = ({ cand, onClose, onUpdate }) => {
             paddingBottom: "16px",
           }}
         >
-          <label style={s.lbl}>受付日の修正</label>
+          <label style={s.lbl}>{cand.route_count ? "当初の受付日" : "受付日の修正"}</label>
           <input
             type="date"
             max="9999-12-31"
             value={f.applied_at}
+            disabled={Boolean(cand.route_count)}
             onChange={(e) => setF({ ...f, applied_at: e.target.value })}
             style={s.inp}
           />
@@ -2645,6 +2675,7 @@ const ProgressModal = ({ cand, onClose, onUpdate }) => {
             <label style={s.lbl}>1次面接 予定日</label>
             <input
               type="date"
+              min="1000-01-01"
               max="9999-12-31"
               value={f.interview_1_date}
               onChange={(e) => setF({ ...f, interview_1_date: e.target.value })}
@@ -2658,6 +2689,7 @@ const ProgressModal = ({ cand, onClose, onUpdate }) => {
             <label style={s.lbl}>2次面接 予定日</label>
             <input
               type="date"
+              min="1000-01-01"
               max="9999-12-31"
               value={f.interview_2_date}
               onChange={(e) => setF({ ...f, interview_2_date: e.target.value })}
@@ -2682,6 +2714,7 @@ const ProgressModal = ({ cand, onClose, onUpdate }) => {
             <label style={s.lbl}>入社予定日</label>
             <input
               type="date"
+              min="1000-01-01"
               max="9999-12-31"
               value={f.expected_join_date}
               onChange={(e) =>
@@ -2859,7 +2892,8 @@ const CandidateList = () => {
   const thList = { ...s.th, padding: "8px 10px" };
   const tdMid = { ...s.td, padding: "6px 10px", verticalAlign: "middle" };
 
-  const [viewMode, setViewMode] = useState("active");
+  const location = useLocation();
+  const [viewMode, setViewMode] = useState(location.state?.tab === "coop" ? "coop" : "active");
 
   const nav = useNavigate();
 
@@ -3070,6 +3104,7 @@ const CandidateList = () => {
                               <span style={{ fontWeight: "bold", fontSize: "15px" }}>
                                 {c.name_kanji}
                               </span>
+                              <RouteBadge candidate={c} />
                               <span style={{ fontSize: "11px", color: thm.mut }}>
                                 {c.name_kana}
                                 {c.is_coop && c.company_name ? ` ／ ${c.company_name}` : ""}
@@ -3244,6 +3279,9 @@ const RegistrationForm = () => {
   const postingOptions = usePostingOptions();
   const [postingChoice, setPostingChoice] = useState("");
 
+  // 協力業者と個人の受付を切り替えても、別の種別の選択を送らない。
+  const [coopSource, setCoopSource] = useState(null);
+
   const hAge = (e) => {
     const v = forceHalfWidthNumber(e.target.value);
     setF({
@@ -3297,7 +3335,10 @@ const RegistrationForm = () => {
           name_kana: finalNameKana, // 決定した値を送る
           status: initialStatus,
           ...contactValues,
-          ...(!f.is_coop && f.source_type === "求人" && postingChoice && postingOptions.ready ? { job_posting: linkValue(postingChoice) } : {}),
+          ...(f.is_coop ? {
+            source_type: coopSource ? "求人" : "", agent_name: coopSource?.media || "", introducer_fee: "",
+            ...(coopSource?.choice ? { job_posting: linkValue(coopSource.choice) } : {}),
+          } : f.source_type === "求人" && postingChoice && postingOptions.ready ? { job_posting: linkValue(postingChoice) } : {}),
         }),
       });
       if (!res.ok) {
@@ -3308,6 +3349,7 @@ const RegistrationForm = () => {
       if (res.ok) {
         alert("完了");
         setPostingChoice("");
+        setCoopSource(null);
         setF({
           is_coop: false,
           is_solo: false,
@@ -3481,6 +3523,21 @@ const RegistrationForm = () => {
                   style={s.inp}
                 />
               </div>
+              {postingOptions.vacancyReady && (
+                <div style={{ marginBottom: "16px" }}>
+                  <label className="nks-choice">
+                    <input type="checkbox" name="coop_job" checked={Boolean(coopSource)}
+                      onChange={e => setCoopSource(e.target.checked ? { media: "", choice: "" } : null)} />
+                    求人からの応募
+                  </label>
+                  {coopSource && (
+                    <PostingPicker coop options={postingOptions} agentName={coopSource.media} postingId={coopSource.choice}
+                      onMediaChange={media => setCoopSource(prev => ({ ...prev, media }))}
+                      onPostingChange={choice => setCoopSource(prev => ({ ...prev, choice }))}
+                      labelStyle={{ ...s.lbl, display: "block", marginTop: "10px" }} inputStyle={{ ...s.inp, marginTop: "6px" }} />
+                  )}
+                </div>
+              )}
 
               <div className="nks-row" style={s.flexRow}>
                 <div style={{ flex: 1 }}>

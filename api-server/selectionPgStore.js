@@ -2,6 +2,7 @@
 // 選考履歴のPostgreSQL保存先。candidates.id の型は推測せず、パラメータ型を列から推論させる。
 // 履歴テーブルへは INSERT のみ行う（UPDATE・DELETE はしない。DB側のトリガーでも禁止）。
 const flow = require("./selectionFlow");
+const route = require("./candidateRoute");
 
 const PG_DATE = 1082;
 const PG_TIMESTAMP = 1114;
@@ -82,12 +83,27 @@ function createPgSelectionStore(db) {
 
   function tx(client) {
     return {
+      async lockRoute(id) {
+        const result = await client.query(
+          "SELECT c.*, c.xmin::text AS row_version FROM public.candidates c WHERE id = $1 FOR UPDATE", [id]);
+        return result.rows[0];
+      },
+      async saveRoute(id, patch) {
+        // 代入列はサーバーの固定リストだけ。受付日時・経路・掲載回には触れない。
+        const columns = [...route.fields, "is_coop", "route_state"];
+        const result = await client.query(
+          `UPDATE public.candidates c SET ${columns.map(k => k + " = v." + k).join(", ")}
+             FROM jsonb_populate_record(NULL::public.candidates, $2::jsonb) v
+             WHERE c.id = $1 RETURNING c.id`, [id, JSON.stringify(patch)]);
+        if (result.rowCount !== 1) throw flow.selectionError(409, "移行対象を確認してください。");
+      },
       async getCandidate(id, { lock } = {}) {
         const result = await client.query(
           `SELECT id, is_coop, status::text AS status, applied_at, decline_reason,
             ${dateColumn("interview_1_date")}, ${dateColumn("interview_2_date")},
             ${dateColumn("offer_date")}, ${dateColumn("expected_join_date")},
-            interview_2_attendee, contact_history
+            interview_2_attendee, contact_history,
+            COALESCE(jsonb_array_length(to_jsonb(candidates)->'route_state'->'moves'),0) AS route_count
           FROM public.candidates WHERE id = $1${lock ? " FOR UPDATE" : ""}`,
           [id],
         );

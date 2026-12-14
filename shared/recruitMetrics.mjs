@@ -87,8 +87,11 @@ export function buildPeriodMetrics({ facts, expenses = [], period, asOf, until =
   };
 
   for (const f of facts) {
-    if (f.coop) { add(f.applied, r => { r.coop_applied += 1; }); continue; }
-    add(f.applied, r => { r.applied += 1; });
+    // 受付は最初の区分で一度だけ。移行後の社員面接・内定・入社は実施月に数える。
+    if (f.coop) {
+      add(f.applied, r => { r.coop_applied += 1; });
+      if (!f.transferred) continue;
+    } else add(f.applied, r => { r.applied += 1; });
     for (const i of f.interviews || []) {
       add(i.date, r => { r.interviews += 1; r.interviewed.add(f.id); });
       if (inPeriod(i.date)) stages[i.stage] = (stages[i.stage] || 0) + 1;

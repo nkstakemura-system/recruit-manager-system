@@ -287,6 +287,15 @@ try {
   await evaluate(`__click("登録する", document.querySelector(".nks-sel-form"))`);
   await waitFor(`__labels().includes("1次面接（完了）")`, "completed");
   await evaluate(`__click("2次面接（予定）", __modal())`);
+  // 過去の面接予定だけ確認。直前の過去の面接完了は確認対象外。
+  await evaluate(`__setValue(document.querySelector(".nks-sel-form input[type=date]"), "2026-10-28")`);
+  await evaluate(`__setValue(document.querySelector(".nks-sel-form textarea"), "架空の面接メモ")`);
+  await evaluate(`__click("登録する", document.querySelector(".nks-sel-form"))`);
+  await waitFor(`!!document.querySelector(".nks-plan-check[open]")`, "過去の面接予定の確認");
+  ok("過去の予定日は4桁年と項目名を表示", await evaluate(`document.querySelector(".nks-plan-date").textContent.includes("2026年10月28日") && document.querySelector(".nks-plan-date").textContent.includes("面接予定日")`));
+  await shot("02-plan-warning");
+  await evaluate(`__click("修正する", document.querySelector(".nks-plan-check"))`);
+  ok("修正を選ぶと日付もメモも保持し、未保存", await evaluate(`!__labels().includes("2次面接（予定）") && document.querySelector(".nks-sel-form input[type=date]").value === "2026-10-28" && document.querySelector(".nks-sel-form textarea").value === "架空の面接メモ"`));
   await evaluate(`__setValue(document.querySelector(".nks-sel-form input[type=date]"), "2026-11-04")`);
   await evaluate(`__click("登録する", document.querySelector(".nks-sel-form"))`);
   await waitFor(`__labels().includes("2次面接（予定）")`, "stage2");
@@ -326,19 +335,17 @@ try {
   ok("紹介料の自動計上の確認は出ない", !dialogs.some(d => d.includes("紹介料")));
   await shot("04-detail");
 
-  // C-04：選考履歴がある応募者の管理種別変更は409で理由を表示し、保存しない
+  // 直接上書きは従来どおり拒否。移行は専用確認から実行する。
   const hasButton = text => `[...document.querySelectorAll("button")].some(b => b.textContent.trim() === ${JSON.stringify(text)})`;
-  await go("/candidates/900005?view=detail", hasButton("➡ 協力業者へ切替"), "detail 900005");
-  await evaluate(`__click("➡ 協力業者へ切替")`);
-  await evaluate(`__click("この内容を保存する")`);
-  await sleep(600);
-  const coopBlocked = await evaluate(`fetch("/api/candidates/900005", { credentials: "include" }).then(r => r.json())`);
-  ok("履歴あり：種別変更の保存は理由付きで拒否", dialogs.some(d => d.includes("選考履歴があるため、管理種別")));
-  ok("履歴あり：種別は個人応募のまま", coopBlocked.is_coop !== true);
-  // 履歴なし：協力業者→個人応募へ変更後、再読み込みせずに続けて保存できる（R1-01）
-  await go("/candidates/900008?view=detail", hasButton("➡ 個人応募へ切替"), "detail 900008");
+  await go("/candidates/900005?view=detail", hasButton("選考を更新"), "detail 900005");
+  ok("内定済みに移行操作を出さない", !await evaluate(hasButton("協力業者へ移行")));
+  await go("/candidates/900008?view=detail", hasButton("社員選考へ移行"), "detail 900008");
   const before = dialogs.length;
-  await evaluate(`__click("➡ 個人応募へ切替")`);
+  await evaluate(`__click("社員選考へ移行")`);
+  await waitFor(`!!document.querySelector(".nks-route-dialog[open]")`, "confirm transfer");
+  await evaluate(`__setValue(document.querySelector(".nks-route-dialog input[type=date]"),"2026-10-10")`);
+  await evaluate(`__click("移行を確定",document.querySelector(".nks-route-dialog"))`);
+  await waitFor(hasButton("選考を更新"),"employee detail");
   await evaluate(`__click("この内容を保存する")`);
   await sleep(600);
   await evaluate(`__click("この内容を保存する")`);
@@ -359,6 +366,27 @@ try {
   ok("履歴なし：種別変更後、再読み込みせずに選考の更新を保存できる", switchedTimeline.stored === true && switchedTimeline.records.some(x => x.kind === "document_received" && x.event_date === "2026-10-11"));
   await shot("06-coop-switch");
   await evaluate(`__click("閉じる", document.querySelector(".nks-sel-footer"))`);
+
+  // 面接後の移行と、一覧の行から元の社員選考を再開する操作。
+  await go("/candidates/900018?view=detail", hasButton("協力業者へ移行"), "transfer after interview");
+  const transferTo = async (label, next) => {
+    await evaluate(`__click(${JSON.stringify(label)})`);
+    await waitFor(`!!document.querySelector(".nks-route-dialog[open]")`, label);
+    await evaluate(`__click("移行を確定", document.querySelector(".nks-route-dialog"))`);
+    await waitFor(hasButton(next), next);
+  };
+  await transferTo("協力業者へ移行", "社員選考へ移行");
+  await evaluate(`__click("← 一覧へ戻る")`);
+  await waitFor(`document.querySelector("tbody")?.innerText.includes("表示確認用・後藤")`, "coop list");
+  ok("協力業者の一覧に1人だけ表示", await evaluate(`[...document.querySelectorAll("tbody tr")].filter(r => r.innerText.includes("表示確認用・後藤") && r.innerText.includes("個人応募から移行")).length === 1`));
+  await evaluate(`__click("更新",[...document.querySelectorAll("tbody tr")].find(r=>r.innerText.includes("表示確認用・後藤")))`);
+  await waitFor(`document.body.innerText.includes("当初の受付日")`, "original date");
+  ok("移行後の受付日を保護", await evaluate(`!!document.querySelector("input[type=date]:disabled")`));
+  await evaluate(`__click("キャンセル")`);
+  await go("/candidates/900018?view=detail", hasButton("社員選考へ移行"), "resume selection");
+  await transferTo("社員選考へ移行", "選考を更新");
+  await waitFor(`document.body.innerText.includes("2026年10月3日")`, "corrected date");
+  ok("移行後も訂正済みの実施日を保持", await evaluate(`document.body.innerText.includes("訂正済み")`));
 
   // 従来データ（受付のまま1次面接日のみ）：受付のまま予定として表示し、完了日は空欄で確認付き
   await go("/candidates/900010?view=detail", hasButton("選考を更新"), "detail 900010");

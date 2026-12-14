@@ -88,12 +88,19 @@ export function countCompletedInterviews(candidates, month, asOf) {
 }
 
 export function monthlyResults(candidates, month, asOf = calendarDate()) {
-  const active = candidates.filter(candidate => isActiveApplicant(candidate, asOf));
+  // 受付実績は移行で付け替えない。協力業者としての商談・稼働予定は集計に入れない。
+  const active = candidates.filter(c => isActiveApplicant(c, asOf) ||
+    (typeof c.origin_coop === "boolean" && isActiveApplicant({ ...c, is_coop: false }, asOf)));
   const inMonth = value => /^\d{4}-\d{2}-\d{2}$/.test(dateOnly(value)) && dateOnly(value).startsWith(month + "-");
   return {
-    received: active.filter(candidate => inMonth(candidate.applied_at)).length,
-    interviews: countCompletedInterviews(active, month, asOf),
-    offers: active.filter(candidate => inMonth(candidate.offer_date)).length,
+    received: active.filter(c => !c.origin_coop && inMonth(c.applied_at)).length,
+    interviews: active.reduce((sum, c) => {
+      if (typeof c.origin_coop === "boolean" && c.report_steps)
+        return sum + c.report_steps.filter(e => e.kind === "interview_completed" && inMonth(e.event_date) && e.event_date <= asOf).length;
+      const employee = c.is_coop ? { interview_1_date: c.prior_interview_1, interview_2_date: c.prior_interview_2 } : c;
+      return sum + countCompletedInterviews([employee], month, asOf);
+    }, 0),
+    offers: active.filter(c => !c.is_coop && inMonth(c.offer_date)).length,
   };
 }
 
@@ -105,5 +112,5 @@ export function buildHrSummary(candidates, asOf = calendarDate(), requestedMonth
     [name, active.filter(candidate => String(candidate.status) === status).length]));
   const monthlyReport = requestedMonth !== undefined;
   const planned_joiners = monthlyReport ? monthEndJoiners(active, report_month, asOf) : getPlannedJoiners(active, asOf);
-  return { as_of: asOf, report_month, ...(monthlyReport ? { joiners_month: report_month } : {}), counts: { ...counts, planned_join: planned_joiners.length }, monthly: monthlyResults(active, report_month, asOf), current: { in_selection: active.filter(candidate => ["1", "2", "3", "4"].includes(String(candidate.status))).length, planned_join: planned_joiners.length }, planned_joiners };
+  return { as_of: asOf, report_month, ...(monthlyReport ? { joiners_month: report_month } : {}), counts: { ...counts, planned_join: planned_joiners.length }, monthly: monthlyResults(candidates, report_month, asOf), current: { in_selection: active.filter(candidate => ["1", "2", "3", "4"].includes(String(candidate.status))).length, planned_join: planned_joiners.length }, planned_joiners };
 }

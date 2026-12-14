@@ -44,13 +44,13 @@ function createMemoryJobPostingStore({ marketingStore, candidates = [], selectio
     },
     async getCandidate(id) {
       const c = candidates.find(x => String(x.id) === String(id));
-      return c ? { id: String(c.id), is_coop: c.is_coop === true, source_type: c.source_type ?? null } : null;
+      return c ? { id: String(c.id), is_coop: c.route_state?.moves[0].from_coop ?? (c.is_coop === true), source_type: c.source_type ?? null } : null;
     },
     async listCandidatesBasic() {
       return candidates.map(c => ({
-        id: String(c.id), name_kanji: c.name_kanji ?? null, applied_at: c.applied_at == null ? null : String(c.applied_at).slice(0, 10),
+        id: String(c.id), name_kanji: c.name_kanji ?? null, company_name: c.company_name ?? null, applied_at: c.applied_at == null ? null : String(c.applied_at).slice(0, 10),
         status: c.status == null ? null : String(c.status), decline_reason: c.decline_reason ?? null,
-        is_coop: c.is_coop === true, is_deleted: c.is_deleted === true, source_type: c.source_type ?? null, agent_name: c.agent_name ?? null,
+        origin_coop: c.route_state?.moves[0].from_coop, is_coop: c.is_coop === true, is_deleted: c.is_deleted === true, source_type: c.source_type ?? null, agent_name: c.agent_name ?? null,
       }));
     },
     async listSelectionEvents() {

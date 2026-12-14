@@ -402,6 +402,7 @@ function selectionVersion(candidate, log) {
     String(candidate.status ?? ""), String(candidate.applied_at_key ?? ""),
     JSON.stringify(candidate.contact_history || []), log.map(e => String(e.id)),
     MIRROR_FIELDS.map(field => normalized(field, candidate[field]) ?? ""),
+    ...(candidate.route_count ? [candidate.route_count] : []),
   ]);
   let hash = 0x811c9dc5;
   for (let i = 0; i < source.length; i += 1) {

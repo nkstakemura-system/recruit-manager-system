@@ -30,7 +30,8 @@ const crypto = require("node:crypto");
 const root = path.resolve(__dirname, "..", "..");
 const flow = require(path.join(root, "api-server", "selectionFlow.js"));
 const selection = require(path.join(root, "api-server", "selectionService.js"));
-const { createMemorySelectionStore } = require(path.join(root, "api-server", "selectionMemoryStore.js"));
+const candidateRoute = require(path.join(root, "api-server", "candidateRoute.js"));
+const { createMemorySelectionStore, memoryRouteRow } = require(path.join(root, "api-server", "selectionMemoryStore.js"));
 const { buildFacts } = require(path.join(root, "api-server", "dashboardFacts.js"));
 const contacts = require(path.join(root, "api-server", "contactService.js"));
 const marketing = require(path.join(root, "api-server", "jobMarketingService.js"));
@@ -338,7 +339,8 @@ function readBody(req) {
 }
 
 function listRow(c) {
-  const latest = historyTable ? store.latest(c.id) : null;
+  const latest = historyTable && !c.is_coop ? store.latest(c.id) : null;
+  c = candidateRoute.display(c);
   // 本番と同じく、従来データの「受付のまま1次面接日のみ」は既存の status で表示する
   if (!latest || flow.isUnconfirmedLegacyInterview(latest)) return c;
   return {
@@ -436,6 +438,11 @@ async function api(req, res, pathname) {
     return send(res, 404, { error: "Not found" });
   }
 
+  const transfer = /^\/api\/candidates\/(\d+)\/transfer$/.exec(pathname);
+  if (transfer && method === "POST") {
+    const body = await readBody(req);
+    return selectionCall(res, () => candidateRoute.transfer(store, transfer[1], body, actor));
+  }
   // 本番と同じ選考履歴API（selectionService）をメモリ保存先で実行する
   const sel = /^\/api\/candidates\/(\d+)\/selection(?:\/(events|applied-date|contact-history)(?:\/([\w-]+)\/(correction|void))?)?$/.exec(pathname);
   if (sel) {
@@ -461,6 +468,7 @@ async function api(req, res, pathname) {
       const body = await readBody(req);
       // 本番と同じく、求人の選択は応募者の登録と同時に保存する（求人の保存に失敗したら応募者も登録しない）
       const { job_posting: link, ...fields } = body;
+      delete fields.route_state;
       const candidate = { ...blank, ...fields, id: 900000 + candidates.length + 1, status: body.status || 1, applied_at: body.applied_at || flow.todayTokyo(), created_at: new Date().toISOString() };
       candidates.unshift(candidate);
       if (link && typeof link === "object" && ((link.posting_id != null && link.posting_id !== "") || (link.vacancy_id != null && link.vacancy_id !== ""))) {
@@ -492,12 +500,15 @@ async function api(req, res, pathname) {
     const index = candidates.findIndex(c => String(c.id) === one[1]);
     if (index < 0) return send(res, 404, { error: "Not Found" });
     const c = candidates[index];
-    if (method === "GET" && !one[2]) return send(res, 200, c);
+    if (method === "GET" && !one[2])
+      return send(res, 200, historyTable ? candidateRoute.display(memoryRouteRow(c), true) : c);
     if (method === "PUT" && !one[2]) {
       const body = await readBody(req);
       // 本番PUTと同じ判定：選考履歴がある応募者の管理種別変更、個人応募の選考列（古い画面）は409
       // （この判定から保存までは同期処理のため、途中で選考履歴が追加されることはない）
       const isCoop = Object.prototype.hasOwnProperty.call(body, "is_coop") ? Boolean(body.is_coop) : c.is_coop === true;
+      try { candidateRoute.guardPut(c, body, isCoop); }
+      catch (err) { return send(res, err.status, { error: err.message, code: err.code }); }
       const conflict = flow.candidatePutConflict({
         managed: historyTable, currentIsCoop: c.is_coop === true, nextIsCoop: isCoop, hasHistory: store.log(c.id).length > 0, body,
       });
@@ -515,7 +526,7 @@ async function api(req, res, pathname) {
       // 本番と同じく、保存後に協力業者・求人以外の応募経路になるのに求人へのひも付けが残る場合は保存しない（409）。
       // 判定は本番と同じ値で行う（本番のPUTは source_type が送られなければ NULL にするため、省略時は「求人以外」として判定する）。
       // ※プレビューの保存自体は従来どおり送られた項目だけ（既存の検証のため）。判定だけを本番に合わせる
-      const nextCandidate = { id: String(c.id), is_coop: isCoop, source_type: body.source_type || null };
+      const nextCandidate = { id: String(c.id), is_coop: c.route_state ? candidateRoute.originalCoop(c) : isCoop, source_type: body.source_type || null };
       if (postingsTable) {
         try {
           await pstore.transaction(async tx => {
@@ -530,7 +541,9 @@ async function api(req, res, pathname) {
       }
       // 送られた項目だけを保存（送られなかった選考列は保持）。
       // 本番と同じく、連絡先（tel・email・primary_contact）は連絡先APIだけが更新する
-      const contactOwned = ["tel", "email", "primary_contact"];
+      const contactOwned = ["tel", "email", "primary_contact", "route_state", "route_version",
+        "route_count", "origin_coop", "employee_interview_1_date", "can_transfer", "paused", "route_moves"];
+      if (c.route_state) contactOwned.push("applied_at");
       for (const [key, value] of Object.entries(body)) if (key !== "id" && key !== "job_posting" && !contactOwned.includes(key)) c[key] = value;
       return send(res, 200, { message: "更新完了" });
     }

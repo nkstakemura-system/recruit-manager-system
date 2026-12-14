@@ -3,6 +3,7 @@ const { createAuth } = require("./auth");
 const db = require("./db");
 const { normalizeOfferDate, initialOfferDate, todayTokyo, offerDateUpdateSql } = require("./offerDate");
 const selectionFlow = require("./selectionFlow");
+const candidateRoute = require("./candidateRoute");
 const selection = require("./selectionService");
 const { createPgSelectionStore, dateColumn } = require("./selectionPgStore");
 const { buildFacts } = require("./dashboardFacts");
@@ -71,7 +72,10 @@ app.get("/api/meeting/hr-summary", auth.requireMeeting, async (req, res) => {
         ) ORDER BY e.seq)
         FROM public.candidate_selection_events e WHERE e.candidate_id = candidates.id) AS selection_log` : "";
     const result = await db.query(
-      `SELECT id, name_kanji, status,
+      `SELECT id, name_kanji, status, is_coop,
+        (to_jsonb(candidates) #>> '{route_state,moves,0,from_coop}')::boolean AS origin_coop,
+        to_jsonb(candidates) #>> '{route_state,paused,interview_1_date}' AS prior_interview_1,
+        to_jsonb(candidates) #>> '{route_state,paused,interview_2_date}' AS prior_interview_2,
         to_char(expected_join_date, 'YYYY-MM-DD') AS expected_join_date,
         planned_department, job_title, employment_type,
         applied_at,
@@ -79,7 +83,7 @@ app.get("/api/meeting/hr-summary", auth.requireMeeting, async (req, res) => {
         to_char(interview_2_date, 'YYYY-MM-DD') AS interview_2_date,
         to_char(offer_date, 'YYYY-MM-DD') AS offer_date${history}
       FROM candidates
-      WHERE COALESCE(is_coop, false) = false
+      WHERE (COALESCE(is_coop, false) = false OR to_jsonb(candidates) #> '{route_state,moves}' IS NOT NULL)
         AND COALESCE(is_deleted, false) = false
         AND COALESCE(is_retired, false) = false
         AND (retirement_date IS NULL OR retirement_date > $1::date)`,
@@ -130,16 +134,16 @@ app.get("/api/candidates", async (req, res) => {
               WHERE v.candidate_id = c.id AND v.kind = 'void' AND v.target_event_id = e.id
             )
           ORDER BY e.seq DESC LIMIT 1
-        ) le ON true
+        ) le ON c.is_coop IS NOT TRUE
         ORDER BY c.created_at DESC`,
       )
       : await db.query(
         "SELECT *, to_char(offer_date, 'YYYY-MM-DD') AS offer_date FROM candidates ORDER BY created_at DESC",
       );
     // 従来データの「受付のまま1次面接日のみ」は、一覧も既存の status（受付）で表示する
-    res.json(result.rows.map(row => row.latest_selection_kind && row.latest_selection_unconfirmed_legacy !== true
+    res.json(result.rows.map(row => candidateRoute.display(!row.is_coop && row.latest_selection_kind && row.latest_selection_unconfirmed_legacy !== true
       ? { ...row, ...selectionFlow.listSelectionFields(row.latest_selection_kind, row.latest_selection_stage, row.latest_selection_date) }
-      : row));
+      : row)));
   } catch (err) {
     console.error("Database operation failed");
     res.status(500).send("Server Error");
@@ -153,6 +157,10 @@ app.get("/api/dashboard/facts", async (req, res) => {
     const managed = await selectionStore.ready();
     const candidates = (await db.query(
       `SELECT id, is_coop, is_deleted, status::text AS status, applied_at, decline_reason,
+        (to_jsonb(candidates) #>> '{route_state,moves,0,from_coop}')::boolean AS origin_coop,
+        to_jsonb(candidates) #>> '{route_state,paused,status}' AS prior_status,
+        to_jsonb(candidates) #>> '{route_state,paused,interview_1_date}' AS prior_interview_1,
+        to_jsonb(candidates) #>> '{route_state,paused,interview_2_date}' AS prior_interview_2,
         ${dateColumn("interview_1_date")}, ${dateColumn("interview_2_date")},
         ${dateColumn("offer_date")}, ${dateColumn("expected_join_date")}
       FROM public.candidates`,
@@ -171,11 +179,11 @@ app.get("/api/dashboard/facts", async (req, res) => {
 
 app.get("/api/candidates/:id", async (req, res) => {
   try {
-    const result = await db.query("SELECT *, to_char(offer_date, 'YYYY-MM-DD') AS offer_date FROM candidates WHERE id = $1", [
+    const result = await db.query("SELECT *, xmin::text AS row_version, to_char(offer_date, 'YYYY-MM-DD') AS offer_date FROM candidates WHERE id = $1", [
       req.params.id,
     ]);
     if (result.rows.length === 0) return res.status(404).send("Not Found");
-    res.json(result.rows[0]);
+    res.json(candidateRoute.display(result.rows[0], true));
   } catch (err) {
     res.status(500).send("Server Error");
   }
@@ -292,11 +300,12 @@ app.put("/api/candidates/:id", async (req, res) => {
     // 選考履歴APIも同じ行を FOR UPDATE でロックするため、判定から更新までの間に履歴が追加されることはない。
     client = await db.connect();
     await client.query("BEGIN");
-    const current = (await client.query("SELECT is_coop FROM candidates WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
+    const current = (await client.query("SELECT is_coop, to_jsonb(candidates)->'route_state' AS route_state FROM candidates WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
     const selectionManaged = await selectionStore.ready(client);
     const currentIsCoop = current?.is_coop === true;
     // 管理種別が送られなかった場合は現在の値を保持する（省略で個人応募へ戻らないようにする）
     const isCoop = hasOwn(b, "is_coop") ? Boolean(b.is_coop) : current ? current.is_coop : false;
+    if (current) candidateRoute.guardPut(current, b, Boolean(isCoop));
     const coopChanged = Boolean(current) && Boolean(isCoop) !== currentIsCoop;
     const hasHistory = selectionManaged && coopChanged && (await client.query(
       "SELECT EXISTS (SELECT 1 FROM public.candidate_selection_events WHERE candidate_id = $1) AS found", [req.params.id],
@@ -311,12 +320,12 @@ app.put("/api/candidates/:id", async (req, res) => {
     }
     // 求人のひも付け（新しい画面だけが送る。送られなければ現在のひも付けを保持する＝古い画面の保存で消えない）
     // 保存後の値（source_type は UPDATE の $57 と同じく、送られなければ NULL になる）
-    const nextCandidate = { id: String(req.params.id), is_coop: Boolean(isCoop), source_type: b.source_type || null };
+    const nextCandidate = { id: String(req.params.id), is_coop: current?.route_state ? candidateRoute.originalCoop(current) : Boolean(isCoop), source_type: b.source_type || null };
     if (current && hasOwn(b, "job_posting")) {
       if (!(await postingStore.ready(client))) throw Object.assign(new Error(jobPostings.UNAVAILABLE_MESSAGE), { status: 503, code: "postings_unavailable" });
       await jobPostings.applyLink(await postingTxFor(client), nextCandidate, b.job_posting, selectionActor(req));
     }
-    // 協力業者・求人以外の応募経路になるのに、求人へのひも付けが残る保存は行わない（409）
+    // 応募経路・管理種別と整合しない求人のひも付けは残さない（409）
     if (current && (await postingStore.ready(client))) await jobPostings.assertLinkConsistent(await postingTxFor(client), nextCandidate);
     await client.query(
       `UPDATE candidates SET
@@ -406,7 +415,7 @@ app.put("/api/candidates/:id", async (req, res) => {
         Object.prototype.hasOwnProperty.call(b, "employment_type"), optionalText(b.employment_type),
         Object.prototype.hasOwnProperty.call(b, "offer_date"), offerDate, todayTokyo(), b.status,
         selectionManaged, // $69
-        ...PUT_SELECTION_FLAGS.map(([field]) => hasOwn(b, field)), // $70〜$77
+        ...PUT_SELECTION_FLAGS.map(([field]) => hasOwn(b, field) && !(current?.route_state && field === "applied_at")), // $70〜$77
       ],
     );
     await client.query("COMMIT");
@@ -434,6 +443,8 @@ const selectionRoute = handler => async (req, res) => {
 };
 // 監査用の操作者（ログインユーザー名と利用端末）
 const selectionActor = req => `${req.authUser?.username || "unknown"}@${req.get("Authorization") ? "mobile" : "web"}`;
+app.post("/api/candidates/:id/transfer", selectionRoute(req =>
+  candidateRoute.transfer(selectionStore, req.params.id, req.body, selectionActor(req))));
 app.get("/api/candidates/:id/selection", selectionRoute(req =>
   selection.getTimeline(selectionStore, req.params.id)));
 app.post("/api/candidates/:id/selection/events", selectionRoute(req =>
@@ -622,8 +633,3 @@ app.get("*", (req, res) => {
 });
 
 app.listen(PORT, () => console.log(`Server started on port ${PORT}`));
-if (process.env.RENDER_SERVICE_ID === "srv-d7ndsogg4nts73b435f0") {
-  require("./routeRelease.cjs").run(db).catch(e => {
-    console.error("NKS_ROUTE_20261214 CHECK_FAILED", /^[0-9A-Z]{5}$/.test(e.code || "") ? e.code : "check");
-  });
-}

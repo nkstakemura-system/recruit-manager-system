@@ -34,6 +34,7 @@ type Candidate = {
   id: string | number; name_kanji: string; name_kana: string;
   status: string | number; applied_at: string; expected_join_date?: string | null;
   is_deleted?: boolean; is_retired?: boolean; is_coop?: boolean;
+  origin_coop?: boolean; employee_interview_1_date?: string | null;
   birth_date?: string | null; age?: string | number | null; experience?: string;
   interview_1_date?: string | null; interview_2_date?: string | null;
   tel?: string[]; email?: string[]; address?: string; address_banchi?: string;
@@ -228,8 +229,9 @@ function RecruitmentScreen() {
         return d.getFullYear() === mon.y && d.getMonth() + 1 === mon.m;
       });
       const intCands = candidates.filter((c) => {
-        if (!c.interview_1_date) return false;
-        const d = new Date(c.interview_1_date);
+        const date = typeof c.origin_coop === "boolean" ? c.employee_interview_1_date : !c.is_coop && c.interview_1_date;
+        if (!date) return false;
+        const d = new Date(date);
         return d.getFullYear() === mon.y && d.getMonth() + 1 === mon.m;
       });
       const offerCands = candidates.filter((c) => {
@@ -245,9 +247,9 @@ function RecruitmentScreen() {
       });
 
       const countTotal = appCands.length;
-      const coops = appCands.filter((c) => c.is_coop).length;
+      const coops = appCands.filter((c) => c.origin_coop ?? c.is_coop).length;
       const countIndiv = countTotal - coops;
-      const interviews = intCands.filter((c) => !c.is_coop).length;
+      const interviews = intCands.length;
       const offersCount = offerCands.filter((c) => !c.is_coop).length;
       const joins = joinCands.filter((c) => !c.is_coop).length;
       const declinesCount = candidates.filter((c) => {

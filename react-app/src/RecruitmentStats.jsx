@@ -58,8 +58,8 @@ const RecruitmentStats = () => {
   // --- フィルター適用ロジック (useMemoで高速化) ---
   const filteredCands = useMemo(() => {
     return cands.filter((c) => {
-      // ★ 統計の基本ルール: 協力業者のデータは採用統計(歩留まり・単価等)から除外する
-      if (c.is_coop) return false;
+      // 応募経路と応募数は最初の受付区分、入社実績は現在の社員選考で判定する。
+      if ((c.origin_coop ?? c.is_coop) && c.is_coop) return false;
 
       // 1. 期間フィルター (受付日で判定)
       if (dateRange.start || dateRange.end) {
@@ -101,9 +101,10 @@ const RecruitmentStats = () => {
     );
 
   // --- 指標の計算 (絞り込み結果を反映) ---
-  const totalApplied = filteredCands.length;
+  const received = filteredCands.filter(c => !(c.origin_coop ?? c.is_coop));
+  const totalApplied = received.length;
   const totalJoined = filteredCands.filter(
-    (c) => String(c.status) === "6",
+    (c) => !c.is_coop && String(c.status) === "6",
   ).length;
   const totalExpenses = filteredExps.reduce(
     (sum, e) => sum + Number(e.amount),
@@ -162,7 +163,7 @@ const RecruitmentStats = () => {
     その他: "#64748b",
   };
 
-  const sourceCounts = filteredCands.reduce((acc, c) => {
+  const sourceCounts = received.reduce((acc, c) => {
     const s = getSourceType(c);
     acc[s] = (acc[s] || 0) + 1;
     return acc;
@@ -184,7 +185,7 @@ const RecruitmentStats = () => {
 
   // ★ ドリルダウン詳細集計 (大分類が選ばれた時、その中の「詳細(agent_name)」を集計する)
   const detailCounts = selectedSource
-    ? filteredCands
+    ? received
         .filter((c) => getSourceType(c) === selectedSource)
         .reduce((acc, c) => {
           // 詳細名が空欄の場合は「詳細未入力」としてまとめる

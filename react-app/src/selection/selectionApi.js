@@ -17,6 +17,8 @@ const base = id => `/api/candidates/${encodeURIComponent(id)}/selection`;
 const eventPath = (id, eventId, action) => `${base(id)}/events/${encodeURIComponent(eventId)}/${action}`;
 
 export const selectionApi = {
+  routeInfo: id => request(`/api/candidates/${encodeURIComponent(id)}`),
+  transfer: (id, body) => request(`/api/candidates/${encodeURIComponent(id)}/transfer`, "POST", body),
   load: id => request(base(id)),
   addStep: (id, body) => request(`${base(id)}/events`, "POST", body),
   // 訂正・取消は元の工程を残したまま記録を追記する

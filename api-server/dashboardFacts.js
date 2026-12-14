@@ -9,14 +9,20 @@ const flow = require("./selectionFlow");
 const day = value => flow.ymd(value);
 
 function candidateFacts(candidate, log = []) {
+  const origin = candidate.origin_coop ?? candidate.route_state?.moves[0].from_coop;
+  const moved = typeof origin === "boolean";
   const facts = {
     id: String(candidate.id),
-    coop: candidate.is_coop === true,
+    coop: origin ?? (candidate.is_coop === true),
+    ...(moved ? { transferred: true } : {}),
     deleted: candidate.is_deleted === true,
     applied: day(candidate.applied_at),
   };
-  if (facts.coop) return facts;
-  const steps = log.length ? flow.effectiveSteps(log) : flow.legacyEvents(candidate);
+  if (facts.coop && !moved) return facts;
+  const employee = candidate.is_coop ? (candidate.route_state?.paused ?? {
+    status: candidate.prior_status, interview_1_date: candidate.prior_interview_1, interview_2_date: candidate.prior_interview_2,
+  }) : candidate;
+  const steps = log.length ? flow.effectiveSteps(log) : flow.legacyEvents(employee);
   const stage = event => Number(event.stage_number);
   // 面接完了は実施日がある工程だけ（従来データから投影した「完了」は実施日が無いため含めない）
   const completed = steps.filter(e => e.kind === "interview_completed" && day(e.event_date));

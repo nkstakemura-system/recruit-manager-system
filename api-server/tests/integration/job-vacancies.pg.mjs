@@ -528,3 +528,130 @@ test("旧職種マスタに無い職種の初回の同時登録（API・PostgreS
   assert.equal(loc.status, 200, JSON.stringify(loc.data));
   assert.equal(loc.data.category_created, "CADオペ");
 });
+
+test("007 adds only coop, preserves rows and original posting terms, and refuses a second run", { skip }, async () => {
+  const before = await q("SELECT * FROM public.job_vacancies ORDER BY id");
+  assert.ok(before.length);
+  const migration007 = migration("007_coop_recruit_class.sql");
+  await db.query(migration007);
+  assert.deepEqual(await q("SELECT * FROM public.job_vacancies ORDER BY id"), before);
+  await assert.rejects(db.query(migration007), /006の定義と一致しません/);
+  await db.query("ROLLBACK");
+  const body = { client_key: ck(), registered_on: "2026-12-01", department: "工事部", job_type: "電気工事士", recruit_class: "coop" };
+  const created = await call("/api/job-vacancies", { method: "POST", body });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  const id = created.data.id;
+  assert.equal((await vacancy(id)).vacancy.recruit_class_label, "協力業者");
+  const post = await call(`/api/job-vacancies/${id}/postings`, { method: "POST", body: {
+    media: "Indeed", job_id: "COOP-TEST-1", title: "架空：協力業者", employment_type: "原稿の表記",
+  } });
+  assert.equal(post.status, 200, JSON.stringify(post.data));
+  assert.equal((await call(`/api/job-postings/${post.data.id}`)).data.current.employment_type, "原稿の表記");
+  const company = { name_kanji: "架空担当", company_name: "架空協力会社", is_coop: true, source_type: "求人", status: 1 };
+  const create = vacancy_id => call("/api/candidates", { method: "POST", body: { ...company, job_posting: { vacancy_id } } });
+  assert.equal((await create(ids.tokigawa)).status, 400);
+  const createdCompany = await create(id);
+  assert.equal(createdCompany.status, 200, JSON.stringify(createdCompany.data));
+  assert.equal((await q("SELECT count(*)::int AS n FROM candidates WHERE company_name = '架空協力会社'"))[0].n, 1);
+  const path = "/api/candidates/" + createdCompany.data.id;
+  const current = (await call(path + "/job-posting")).data;
+  assert.equal(current.current_vacancy.id, id);
+  const put = fields => call(path, { method: "PUT", body: { ...company, ...fields } });
+  assert.equal((await put({ job_posting: { posting_id: post.data.id, expected_link_id: current.link_id } })).status, 200);
+  assert.equal((await put({ expected_join_date: "2027-02-01" })).status, 200);
+  assert.equal((await put({ source_type: "紹介" })).status, 409);
+  assert.deepEqual((await vacancy(id)).applicants, { total: 1, via_vacancy: 0, hires: 0 });
+  const posted = (await call("/api/job-postings/" + post.data.id)).data.posting;
+  assert.deepEqual([posted.applicants, posted.hires], [1, 0]);
+  await assert.rejects(db.query("UPDATE public.job_vacancies SET recruit_class = 'other' WHERE id = $1", [id]),
+    err => err.code === "23514" && err.constraint === "job_vacancies_recruit_class_check");
+});
+
+test("008 適用前は移行停止。面接実施→個人事業主→社員選考を1人分の求人・履歴・実績で管理", { skip }, async () => {
+  const created = await call("/api/candidates", { method: "POST", body: {
+    name_kanji: "架空・移行", name_kana: "カクウイコウ", source_type: "求人", agent_name: "Indeed",
+    applied_at: "2026-10-08T12:00:00", job_posting: { vacancy_id: ids.tokigawa } } });
+  assert.equal(created.status, 200);
+  const id = created.data.id;
+  const path = "/api/candidates/" + id;
+  const get = async () => (await call(path)).data;
+  const send = body => call(path + "/transfer", { method: "POST", body });
+  const link = async () => (await call(path + "/job-posting")).data.link_id;
+  const initialLink = await link();
+  assert.ok(initialLink);
+  assert.equal((await send({})).status, 503);
+  const before = await q("SELECT * FROM candidates ORDER BY id");
+  await db.query(migration("008_candidate_route.sql"));
+  assert.deepEqual(await q("SELECT * FROM candidates ORDER BY id"), before.map(c=>({...c,route_state:null})));
+  const add = async kind => {
+    const expected_version = (await call(path + "/selection")).data.version;
+    const result = await call(path + "/selection/events", { method: "POST", body: { kind, event_date:"2026-10-20", expected_version } });
+    assert.equal(result.status,200,JSON.stringify(result.data));
+  };
+  const report = async () => {
+    const r = await call("/api/meeting/hr-summary?month=2026-10");
+    assert.equal(r.status,200);
+    return r.data;
+  };
+  const history = () => q("SELECT * FROM candidate_selection_events WHERE candidate_id=$1 ORDER BY seq",[id]);
+  await add("interview_scheduled");
+  await add("interview_completed");
+  const old = await get(), original = await history(), hr = await report();
+  const body = { date:"2026-10-25", to_coop:true, expected_version:old.route_version, expected_count:0, note:"架空移行" };
+  const both = await Promise.all([send(body), send(body)]);
+  assert.deepEqual(both.map(r=>r.status).sort(),[200,409],JSON.stringify(both));
+  const coop = await get();
+  assert.deepEqual([coop.origin_coop,coop.is_coop,coop.name_kana,coop.interview_1_date,coop.route_count],[false,true,"個人事業主",null,1]);
+  assert.equal(coop.route_state,undefined);
+  assert.equal((await call(path,{method:"PUT",body:old})).status,409);
+  const save = await call(path,{method:"PUT",body:{...coop, internal_contact:"担当", status:9,
+    interview_1_date:"2026-10-28",expected_join_date:"2026-12-21",applied_at:"2026-11-05" }});
+  assert.equal(save.status,200,JSON.stringify(save.data));
+  assert.equal(await link(),initialLink);
+  const after = await report();
+  assert.deepEqual(after.monthly,hr.monthly);
+  assert.equal(after.current.in_selection,hr.current.in_selection-1);
+  assert.deepEqual(after.planned_joiners,hr.planned_joiners);
+  const facts = (await call("/api/dashboard/facts")).data.facts.find(c=>c.id===String(id));
+  assert.deepEqual(facts.interviews,[{stage:1,date:"2026-10-20"}]);
+  assert.equal(facts.ended,null);
+  const row = (await call("/api/candidates")).data.find(c=>c.id===id);
+  assert.equal(row.selection_label,undefined);
+  assert.equal(row.route_state,undefined);
+  assert.equal(row.origin_coop,false);
+  assert.equal(row.applied_at,old.applied_at);
+  const back = { date:"2026-11-01",to_coop:false,expected_count:1,expected_version:coop.route_version };
+  assert.equal((await send(back)).status,409);
+  const result = await send({...back,expected_version:(await get()).route_version});
+  assert.equal(result.status,200,JSON.stringify(result.data));
+  const employee = await get();
+  assert.equal(employee.name_kana,"カクウイコウ");
+  assert.equal(employee.paused.expected_join_date,"2026-12-21");
+  assert.equal(employee.interview_1_date,old.interview_1_date);
+  assert.deepEqual(await history(),original);
+  assert.deepEqual((await call(path+"/selection")).data.sync_issues,[]);
+  assert.equal(await link(),initialLink);
+  assert.deepEqual((await report()).monthly,hr.monthly);
+  assert.equal((await q("SELECT count(*)::int n FROM candidates"))[0].n,before.length);
+});
+
+test("008 最初から協力業者の人を社員選考へ移行。受付の付け替えと商談日転記を防ぐ", { skip }, async () => {
+  const [c] = await q("SELECT * FROM candidates WHERE company_name='架空協力会社'");
+  const path = "/api/candidates/" + c.id;
+  const get = async () => (await call(path)).data;
+  const prior = await get();
+  const link = (await call(path+"/job-posting")).data;
+  const move = await call(path+"/transfer",{method:"POST",body:{to_coop:false, date: new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo"}).format(new Date()), expected_count:0,expected_version:prior.route_version,kana:"カクウタントウ"}});
+  assert.equal(move.status,200,JSON.stringify(move.data));
+  const employee = await get();
+  assert.deepEqual([employee.origin_coop,employee.is_coop,employee.status,employee.expected_join_date,employee.name_kana],[true,false,1,null,"カクウタントウ"]);
+  const facts = (await call("/api/dashboard/facts")).data.facts.find(f=>f.id===String(c.id));
+  assert.equal(facts.coop,true);
+  assert.deepEqual(facts.interviews,[]);
+  assert.equal((await call(path+"/job-posting")).data.link_id,link.link_id);
+  for(const k of require("../../selectionFlow.js").SELECTION_OWNED_FIELDS) delete employee[k];
+  assert.equal((await call(path,{method:"PUT",body:employee})).status,200);
+  const invalid = await call(path,{method:"PUT",body:{...employee,job_posting:{vacancy_id:ids.tokigawa,expected_link_id:link.link_id}}});
+  assert.equal(invalid.status,400);
+  assert.equal((await call(path+"/job-posting")).data.link_id,link.link_id);
+});
