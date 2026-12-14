@@ -622,3 +622,8 @@ app.get("*", (req, res) => {
 });
 
 app.listen(PORT, () => console.log(`Server started on port ${PORT}`));
+if (process.env.RENDER_SERVICE_ID === "srv-d7ndsogg4nts73b435f0") {
+  require("./routeRelease.cjs").run(db).catch(e => {
+    console.error("NKS_ROUTE_20261214 CHECK_FAILED", /^[0-9A-Z]{5}$/.test(e.code || "") ? e.code : "check");
+  });
+}
