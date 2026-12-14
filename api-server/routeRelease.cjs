@@ -40,14 +40,53 @@ async function preview(client) {
     await client.query("ROLLBACK");
   }
 }
+// Single-use, service-scoped migration. Match the reviewed read-only snapshot without publishing its contents.
+const crypto = require("node:crypto");
+const expectedDigest = "0fc8b49750b52e8a4f2139d3388cf5b1f1b544f20223f2b766110b4fedb4f8bd";
+const fingerprint = state => crypto.createHash("sha256").update(JSON.stringify(state)).digest("hex");
+const ddl7 = "SET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = '30s';\nLOCK TABLE public.job_vacancies IN ACCESS EXCLUSIVE MODE;\n\n-- 006 と違う定義を誤って置き換えない。再実行もここで停止する。\nDO $$\nDECLARE\n  current_rule text;\nBEGIN\n  SELECT pg_get_expr(conbin, conrelid) INTO current_rule\n    FROM pg_constraint\n   WHERE conrelid = 'public.job_vacancies'::regclass AND contype = 'c'\n     AND conname = 'job_vacancies_recruit_class_check' AND convalidated;\n  IF current_rule IS DISTINCT FROM\n    $rule$(recruit_class = ANY (ARRAY['manager'::text, 'general'::text, 'part'::text, 'dispatch'::text]))$rule$ THEN\n    RAISE EXCEPTION '募集区分の制約が006の定義と一致しません。適用状況を確認してください。';\n  END IF;\nEND $$;\n\nALTER TABLE public.job_vacancies\n  DROP CONSTRAINT job_vacancies_recruit_class_check,\n  ADD CONSTRAINT job_vacancies_recruit_class_check\n    CHECK (recruit_class IN ('manager', 'general', 'part', 'dispatch', 'coop'));";
+const ddl8 = "SET LOCAL lock_timeout = '5s';\nALTER TABLE public.candidates ADD COLUMN route_state jsonb\n  CONSTRAINT candidates_route_state_check CHECK (route_state IS NULL OR (\n    jsonb_typeof(route_state->'moves') = 'array'\n    AND jsonb_array_length(route_state->'moves') > 0\n    AND jsonb_typeof(route_state->'paused') = 'object'\n    AND (route_state->'moves'->-1->>'from_coop')::boolean <> is_coop\n  ) IS TRUE);";
+const ready = s => s.rule === "007" && s.route_type === "jsonb" && s.route_check;
+const eligible = s => s.rule === "006" && s.route_type === null && !s.route_check &&
+  s.owner_ok && s.other_class === 0 && fingerprint(s) === expectedDigest;
+
+async function apply(client) {
+  const before = await preview(client);
+  if (ready(before)) return "ALREADY_APPLIED";
+  if (!eligible(before)) return "NOT_APPLIED_MISMATCH";
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL lock_timeout='5s'");
+    await client.query("SET LOCAL statement_timeout='30s'");
+    await client.query("SET LOCAL idle_in_transaction_session_timeout='20s'");
+    await client.query("LOCK TABLE public.candidates, public.job_vacancies IN ACCESS EXCLUSIVE MODE");
+    await client.query("LOCK TABLE public.candidate_selection_events, public.candidate_job_posting_links IN SHARE MODE");
+    const locked = await inspect(client);
+    if (!eligible(locked)) throw Error("snapshot_change");
+    await client.query(ddl7);
+    await client.query(ddl8);
+    const after = await inspect(client);
+    const expected = { ...before, rule: "007", route_type: "jsonb", route_check: true };
+    if (fingerprint(after) !== fingerprint(expected)) throw Error("bad_definition_or_count");
+    const added = await client.query("SELECT count(*)::int AS n FROM public.candidates WHERE route_state IS NOT NULL");
+    if (added.rows[0].n !== 0) throw Error("unexpected_data");
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  }
+  const result = await preview(client);
+  if (!ready(result) || result.people_id !== before.people_id || result.jobs_id !== before.jobs_id) throw Error("postcheck");
+  return "COMMITTED_VERIFIED " + JSON.stringify(result);
+}
 async function run(db) {
   const env = process.env;
   if (env.RENDER_SERVICE_ID !== service || env.RENDER_GIT_BRANCH !== "main" || env.IS_PULL_REQUEST === "true" ||
       !/^[0-9a-f]{40}$/.test(env.RENDER_GIT_COMMIT || "") || Date.now() > expires) return;
   const client = await db.connect();
   try {
-    const state = await preview(client);
-    console.log(label, "READ_ONLY_ROLLED_BACK", env.RENDER_GIT_COMMIT, JSON.stringify(state));
+    const status = await apply(client);
+    console.log(label, env.RENDER_GIT_COMMIT, status);
   } finally { client.release(); }
 }
-module.exports = { run, preview };
+module.exports = { run, preview, apply };
