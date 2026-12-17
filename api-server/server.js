@@ -443,6 +443,9 @@ const selectionRoute = handler => async (req, res) => {
 };
 // 監査用の操作者（ログインユーザー名と利用端末）
 const selectionActor = req => `${req.authUser?.username || "unknown"}@${req.get("Authorization") ? "mobile" : "web"}`;
+let feedbackReady=false;
+app.get("/api/feedback/status", (req,res)=>res.json({enabled: feedbackReady}));
+if (process.env.FEEDBACK_ENABLED === "true") require("./feedback").install(app,db,selectionActor,()=>feedbackReady);
 app.post("/api/candidates/:id/transfer", selectionRoute(req =>
   candidateRoute.transfer(selectionStore, req.params.id, req.body, selectionActor(req))));
 app.get("/api/candidates/:id/selection", selectionRoute(req =>
@@ -632,4 +635,10 @@ app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "../react-app/dist/index.html"));
 });
 
-app.listen(PORT, () => console.log(`Server started on port ${PORT}`));
+function listen(){ app.listen(PORT, () => console.log(`Server started on port ${PORT}`)); }
+if (process.env.RENDER_SERVICE_ID === "srv-d7ndsogg4nts73b435f0") {
+  require("./feedbackRelease.cjs").prepare(db,process.env)
+    .then(ok=>{feedbackReady=ok})
+    .catch(()=>console.error("NKS_FEEDBACK_DISABLED connection"))
+    .finally(listen);
+} else listen();

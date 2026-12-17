@@ -4229,6 +4229,8 @@ const Sidebar = () => {
   );
 };
 
+import Feedback from "./feedback/Feedback";
+
 function ManagementApp() {
   return (
     <Router>
@@ -4247,6 +4249,7 @@ function ManagementApp() {
           <Route path="/vacancies" element={<Vacancies />} />
           <Route path="/vacancies/:id" element={<VacancyDetail />} />
         </Routes>
+        <Feedback />
       </div>
     </Router>
   );

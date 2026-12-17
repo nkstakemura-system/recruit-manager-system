@@ -435,6 +435,7 @@ async function selectionCall(res, work) {
 }
 const actor = "preview@web";
 
+const previewFeedback = require(path.join(root,"api-server","feedback.js")).memory();
 async function api(req, res, pathname) {
   const method = req.method;
   if (pathname === "/api/auth/login" && method === "POST") {
@@ -451,6 +452,11 @@ async function api(req, res, pathname) {
   if (!signedIn(req)) return send(res, 401, { error: "Authentication required" });
 
   // 本番と同じ求人一覧API（jobPostingService）をメモリ保存先で実行する
+  if (pathname === "/api/feedback/status") return send(res,200,{enabled:true});
+  if (pathname === "/api/feedback" && method === "POST") {
+    const [status,data] = await previewFeedback(await readBody(req),actor);
+    return send(res,status,data);
+  }
   if (pathname === "/api/job-postings") {
     if (method === "GET") return selectionCall(res, () => jobPostings.overview(pstore));
     if (method === "POST") { const body = await readBody(req); return selectionCall(res, () => jobPostings.createStandalone(pstore, body, actor)); }
