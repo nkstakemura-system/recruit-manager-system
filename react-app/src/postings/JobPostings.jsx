@@ -9,6 +9,7 @@ import { Tip } from "../marketing/MarketingForms";
 import { postingsApi, errorText } from "./postingsApi";
 import { CandidatesModal, NewPostingDialog, VisibilityDialog } from "./PostingDialogs";
 import "../marketing/marketing.css";
+import { JobLinkDialog } from "../vacancies/JobLinkDialog";
 import "./postings.css";
 
 const VIEWS = [["public", "公開中"], ["private", "非公開"], ["ended", "終了"], ["all", "すべて"]];
@@ -54,7 +55,7 @@ export default function JobPostings() {
   const [notice, setNotice] = useState("");
   // 検索：社内管理番号（掲載回 省26001-B・募集案件 省26001）・タイトル・求人ID・職種
   const [query, setQuery] = useState("");
-  const view = ["public", "private", "ended", "all", "unset"].includes(params.get("view")) ? params.get("view") : "public";
+  const view = ["public", "private", "ended", "all", "unset", "unassigned"].includes(params.get("view")) ? params.get("view") : "public";
   const media = params.get("media") || "";
 
   const load = useCallback(() => postingsApi.list().then(res => {
@@ -68,7 +69,8 @@ export default function JobPostings() {
   const byMedia = useMemo(() => rows.filter(p => (!media || mediaKey(p.media) === media)
     && matchesQuery(query, [p.code, p.vacancy?.code, p.title, p.job_id, p.media_job_id, p.category_name, p.vacancy?.title])), [rows, media, query]);
   const counts = useMemo(() => visibilityCounts(byMedia), [byMedia]);
-  const shown = useMemo(() => filterPostings(byMedia, { view }), [byMedia, view]);
+  const unassigned = useMemo(() => byMedia.filter(p => p.vacancy === null), [byMedia]);
+  const shown = useMemo(() => view === "unassigned" ? unassigned : filterPostings(byMedia, { view }), [byMedia, view, unassigned]);
   const setFilter = (key, value) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value); else next.delete(key);
@@ -105,6 +107,11 @@ export default function JobPostings() {
               {l}<span className="jm-dot">{counts[v]}</span>
             </button>
           ))}
+          {(unassigned.length > 0 || view === "unassigned") && (
+            <button type="button" role="tab" aria-selected={view === "unassigned"} className={view === "unassigned" ? "jm-tab is-on" : "jm-tab"} onClick={() => setFilter("view", "unassigned")}>
+              未所属<span className="jm-dot">{unassigned.length}</span>
+            </button>
+          )}
           {counts.unset > 0 && (
             <button type="button" role="tab" aria-selected={view === "unset"} className={`jm-tab jp-tab-unset${view === "unset" ? " is-on" : ""}`} onClick={() => setFilter("view", "unset")}>
               要設定<span className="jm-dot">{counts.unset}</span>
@@ -137,6 +144,7 @@ export default function JobPostings() {
             <span role="cell" className="jp-title">
               <Link to={`/jobs/${p.id}`} state={detailState.state} className="jp-title-link">{p.code && <span className="nks-code">{p.code}</span>}{p.title}</Link>
               {p.vacancy && <Link to={`/vacancies/${p.vacancy.id}`} className="jv-parent-link">募集案件：{p.vacancy.code && `${p.vacancy.code} `}{p.vacancy.title}</Link>}
+              {p.vacancy !== undefined && <button type="button" className="jm-link" onClick={() => setDialog({ type: "link", posting: p })}>{p.vacancy ? "所属変更" : "未所属 · 募集案件に紐付け"}</button>}
               <span className="jp-sub">
                 <span title="旧・職種別分析で集計する職種">{p.category_name}</span>
                 <PostingFlags posting={p} analysisTo={analysisPath(p)} analysisState={{ postingFrom: location.pathname + location.search }}
@@ -158,8 +166,10 @@ export default function JobPostings() {
         ))}
       </div>
 
-      {dialog?.type === "new" && <NewPostingDialog categories={data.categories} media={data.media} ext={data.revision_ext === true} onClose={() => setDialog(null)} onSaved={id => navigate(`/jobs/${id}`, detailState)}
+      {dialog?.type === "new" && data.vacancy_ready !== false && <JobLinkDialog onClose={() => setDialog(null)} onSaved={id => navigate(`/jobs/${id}`, detailState)} />}
+      {dialog?.type === "new" && data.vacancy_ready === false && <NewPostingDialog categories={data.categories} media={data.media} ext={data.revision_ext === true} onClose={() => setDialog(null)} onSaved={id => navigate(`/jobs/${id}`, detailState)}
         onCategoriesChanged={() => postingsApi.list().then(res => { if (res.ok) { setData(res.data); return res.data.categories; } return null; })} />}
+      {dialog?.type === "link" && <JobLinkDialog posting={dialog.posting} onClose={() => setDialog(null)} onSaved={() => done("募集案件の所属を更新しました。")} />}
       {dialog?.type === "visibility" && <VisibilityDialog posting={dialog.posting} onClose={() => setDialog(null)} onSaved={v => done(`「${dialog.posting.title}」を${VISIBILITY[v]}にしました。`)} />}
       {dialog?.type === "people" && <CandidatesModal posting={dialog.posting} kind={dialog.kind} onClose={() => setDialog(null)} />}
     </div>

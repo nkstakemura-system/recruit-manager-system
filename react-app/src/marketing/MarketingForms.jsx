@@ -102,14 +102,15 @@ export function ConflictResolver({ problem, records, value, onChange }) {
   );
 }
 
-const emptyForm = (categoryId, month) => ({
-  category_id: categoryId || "", posting_id: "", media: DEFAULT_MEDIA,
+const emptyForm = (categoryId, month, postingId) => ({
+  category_id: categoryId || "", posting_id: postingId || "", media: DEFAULT_MEDIA,
   period_start: month ? `${month}-01` : "", period_end: "", plan_type: "",
   impressions: "", clicks: "", apply_starts: "", applies: "", cost: "", note: "",
 });
 
 // 月次実績の登録・修正（修正は元の記録を残して新しい記録で置き換える）
-export function RecordForm({ categories, postings = [], records, initial, defaultCategory, defaultMonth, onClose, onSaved }) {
+// defaultPosting: Indeed 求人分析から開いたときの対象の掲載回（未指定は従来どおり「職種全体」）
+export function RecordForm({ categories, postings = [], records, initial, defaultCategory, defaultMonth, defaultPosting = "", onClose, onSaved }) {
   const editing = Boolean(initial);
   // CSVの日別実績・JobsCampaigns（求人別・期間合計）の実績は、数値・期間を変えない（掲載種別とメモだけ修正。数値は取消して再取込）
   // サーバーも同じ条件で数値・期間を元の記録から引き継ぐ
@@ -117,7 +118,7 @@ export function RecordForm({ categories, postings = [], records, initial, defaul
   const locked = Boolean(initial?.daily?.length) || jobsRecord;
   const [form, setForm] = useState(() => editing
     ? Object.fromEntries(Object.entries({ ...emptyForm(), ...initial }).filter(([k]) => k in emptyForm()).map(([k, v]) => [k, v == null ? "" : String(v)]))
-    : emptyForm(defaultCategory, defaultMonth));
+    : emptyForm(defaultCategory, defaultMonth, defaultPosting));
   const [resolve, setResolve] = useState({ replace_ids: [], allow_overlap: false, overlap_reason: "" });
   const [problem, setProblem] = useState(null);
   const [error, setError] = useState("");

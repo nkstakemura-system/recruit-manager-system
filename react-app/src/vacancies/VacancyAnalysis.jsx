@@ -8,6 +8,7 @@ import { fmtCount, fmtRate, fmtYen, monthLabel, planResolver, todayTokyo, PLAN_T
 import { mediaKey, VISIBILITY } from "../../../shared/jobPostings.mjs";
 import { MARKER_KINDS, changesInMonth, eventMarkers, revisionComparison, scopeSeries } from "../../../shared/jobVacancies.mjs";
 import JobMarketing from "../marketing/JobMarketing";
+import IndeedAnalysis from "../indeed/IndeedAnalysis";
 import CsvImport from "../marketing/CsvImport";
 import { marketingApi } from "../marketing/marketingApi";
 import { vacanciesApi } from "./vacanciesApi";
@@ -15,17 +16,22 @@ import "../marketing/marketing.css";
 import "../postings/postings.css";
 import "./vacancies.css";
 
-// 求人分析の入口：募集案件別（新）と旧・職種別分析の切替。求人詳細などからの既存のリンク（?category= / ?posting=）は旧・職種別分析を開く
+// 求人分析の入口（2026/12 改修）。通常画面は Indeed 求人分析（月別推移・無料／有料・原稿更新）。
+// 既存の画面は削除せず、URLで開く管理用の画面として残す（通常画面の下部からリンク）：
+// * 職種別（?view=category。求人詳細などからの既存のリンク ?category= / ?posting= もこちら）：登録実績の修正・取消、掲載状態の履歴、職種の管理、参考求人
+// * 全媒体の募集案件別（?view=vacancy）：他媒体を含む推移（通常画面からは外した）
 export default function MarketingHome() {
   const [params, setParams] = useSearchParams();
   const legacyLink = params.has("category") || params.has("posting");
-  const view = params.get("view") === "category" || legacyLink ? "category" : "vacancy";
-  const setView = v => { const next = new URLSearchParams(); if (v === "category") next.set("view", "category"); setParams(next, { replace: true }); };
+  const view = params.get("view") === "category" || legacyLink ? "category" : params.get("view") === "vacancy" ? "vacancy" : "indeed";
+  if (view === "indeed") return <IndeedAnalysis />;
+  const setView = v => { const next = new URLSearchParams(); next.set("view", v); setParams(next, { replace: true }); };
   return (
     <div className="jv-home">
-      <div className="jv-home-tabs" role="tablist" aria-label="求人分析の表示">
-        <button type="button" role="tab" aria-selected={view === "vacancy"} className={`jv-htab${view === "vacancy" ? " is-on" : ""}`} onClick={() => setView("vacancy")}>募集案件別</button>
+      <div className="jv-home-tabs" role="tablist" aria-label="求人分析の管理用の画面">
+        <Link className="jv-htab" to="/job-marketing">‹ Indeed 求人分析</Link>
         <button type="button" role="tab" aria-selected={view === "category"} className={`jv-htab${view === "category" ? " is-on" : ""}`} onClick={() => setView("category")}>旧・職種別分析</button>
+        <button type="button" role="tab" aria-selected={view === "vacancy"} className={`jv-htab${view === "vacancy" ? " is-on" : ""}`} onClick={() => setView("vacancy")}>募集案件別（全媒体）</button>
       </div>
       {view === "vacancy" ? <VacancyAnalysis /> : <JobMarketing />}
     </div>

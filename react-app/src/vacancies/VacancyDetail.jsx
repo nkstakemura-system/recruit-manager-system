@@ -10,6 +10,7 @@ import { vacanciesApi, errorText } from "./vacanciesApi";
 import { AssignDialog, CloseVacancyDialog, PostingContentDialog, ReopenVacancyDialog, SuccessionDialog, VacancyDialog, VacancyPeopleModal } from "./VacancyDialogs";
 import "../marketing/marketing.css";
 import "../postings/postings.css";
+import { JobLinkDialog } from "./JobLinkDialog";
 import "./vacancies.css";
 
 const EVENT_LABELS = { created: "登録", updated: "編集", closed: "募集終了", reopened: "再開" };
@@ -58,6 +59,7 @@ export default function VacancyDetail() {
         </div>
         <div className="jp-detail-actions">
           {v.status === "open" && <button type="button" className="jm-btn is-primary" onClick={() => setDialog({ type: "content" })}>＋ 掲載回を追加</button>}
+          {v.status === "open" && overview?.unassigned > 0 && <button type="button" className="jm-btn" onClick={() => setDialog({ type: "existing" })}>未所属の求人を紐付け</button>}
           <button type="button" className="jm-btn" onClick={() => setDialog({ type: "edit" })}>編集</button>
           {v.status === "open"
             ? <button type="button" className="jm-btn is-danger" onClick={() => setDialog({ type: "close" })}>募集を終了</button>
@@ -138,6 +140,7 @@ export default function VacancyDetail() {
       </details>
 
       {dialog?.type === "edit" && <VacancyDialog initial={v} categories={overview?.categories || []} locations={detail.locations} onClose={() => setDialog(null)} onSaved={() => done("募集案件を保存しました。")} />}
+      {dialog?.type === "existing" && <JobLinkDialog parent={v} onClose={() => setDialog(null)} onSaved={() => done("既存の求人を紐付けました。")} />}
       {dialog?.type === "content" && <PostingContentDialog vacancy={v} openPostings={open} media={overview?.media || []} onClose={() => setDialog(null)}
         onSaved={res => done(res.mode === "replace" ? `掲載回を追加し、旧掲載${res.ended_posting_ids.length}件をNKS内部で終了しました。` : "掲載回を追加しました。")} />}
       {dialog?.type === "close" && <CloseVacancyDialog detail={detail} onClose={() => setDialog(null)} onSaved={res => done(`募集を終了しました（掲載回${res.ended_posting_ids.length}件をNKS内部で終了）。`)} />}

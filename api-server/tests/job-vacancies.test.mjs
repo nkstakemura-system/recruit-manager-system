@@ -905,3 +905,20 @@ test("協力業者の親・掲載回の選択、別区分への変更防止、�
   assert.equal((await postings.candidateLink(store, 1)).history.length, 3);
   assert.equal((await vacancies.detail(store, coop.id)).applicants.total, 0);
 });
+
+test("求人一覧では単独登録を防ぎ、募集案件からの登録と未所属の後付けは両画面に反映する", async () => {
+  const { store, marketingStore, postingStore } = setup();
+  const { id, category_id } = await newVacancy(store, marketingStore);
+  const input = { category_id, media: "Indeed", title: "架空：施工", job_id: "TEST-LINK" };
+  await rejectsWith(postings.createStandalone(store, input, actor), 409, "vacancy_required");
+  assert.equal((await postings.overview(store)).postings.length, 0);
+  const legacy = await postings.createStandalone(postingStore, input, actor);
+  const current = await vacancies.addPosting(store, id, { media: "Indeed", job_id: "NEW-LINK", title: "架空：新規" }, actor);
+  assert.equal((await postings.detail(store, current.id)).posting.vacancy.id, id);
+  assert.equal((await vacancies.overview(store)).unassigned, 1);
+  await vacancies.assignPosting(store, legacy.id, { vacancy_id: id, expected_seq: 0 }, actor);
+  assert.equal((await vacancies.detail(store, id)).postings.length, 2);
+  const list = await postings.overview(store);
+  assert.equal(list.vacancy_ready, true);
+  assert.ok(list.postings.every(p => p.vacancy.id === id));
+});

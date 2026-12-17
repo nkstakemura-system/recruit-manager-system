@@ -72,6 +72,17 @@ node tools/preview/preview-server.cjs --real-csv C:\Users\<ユーザー>\Downloa
 - 実際の掲載開始日は確認できた場合だけ入力します。空欄は「未確認」で、日割りや無料・有料への振り分けはしません。
 - 期間が重なる既存の実績は「既存の実績との関係」に表示します。置き換えは利用者が選び（自動では置き換えない）、旧記録の方が表示回数・クリック数が多い場合は集計対象の確認チェックが必要です。置き換えた記録は削除せず履歴に残ります。
 
+## Indeed 求人分析（2026/12 改修）
+
+- 「求人分析」（/job-marketing）の初期表示は Indeed 求人分析（月別推移／無料・有料／原稿更新）。従来の画面は `?view=category`（旧・職種別分析）と `?view=vacancy`（募集案件別・全媒体）で開けます。
+- `--indeed-demo` で、架空の募集案件2件（電気工事スタッフ：日別CSV・有料11/16〜11/30・原稿更新2回、ルート営業：月合計CSV・月途中の有料化・期間重複）と、除外確認用のハローワーク実績を登録します（`--vacancy-demo` 相当のテーブルが必要なため、基準日固定で起動）。
+- マニュアルの画像（`react-app/public/manual/indeed-*.png`）は、このデータの実際の画面から `--manual` で作成しています。
+
+```
+PREVIEW_NOW=2026-12-17T12:00:00+09:00 PREVIEW_PORT=5191 node tools/preview/preview-server.cjs --indeed-demo
+node tools/preview/verify-indeed.mjs <保存先フォルダ> http://127.0.0.1:5191 [--manual <画像の保存先>]
+```
+
 ## 第三者による再検証
 
 プレビューを起動直後の状態で、別ターミナルから実行します（本番URLは受け付けません）。

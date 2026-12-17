@@ -1,0 +1,138 @@
+/* Indeed 求人分析（2026/12 改修）。参考デモ（NKS_Indeed分析_掲載と原稿の比較デモ_20261217）の配色・余白・表に合わせる。
+   紺と淡い青、左寄せ・F型、数字は等幅。PC・スマホ両対応 */
+.ia-page {
+  --ia-ink: #112f51; --ia-navy: #0b365f; --ia-line: #d7e1ee; --ia-soft: #eff4fa; --ia-bg: #f3f6fa; --ia-muted: #54708e; --ia-link: #10589e;
+  flex: 1; min-width: 0; overflow-y: auto; overflow-x: hidden; background: var(--ia-bg); color: var(--ia-ink);
+  font: 14px/1.5 "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif; font-variant-numeric: tabular-nums; padding: 0 0 28px;
+}
+.ia-page > :where(:not(.jm-backdrop)) { width: min(1070px, calc(100% - 32px)); margin-left: 16px; margin-right: auto; }
+.ia-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; margin: 0 0 4px; padding: 11px 16px; background: #fff; border-bottom: 1px solid var(--ia-line); }
+.ia-title { font-size: 18px; margin: 0; color: var(--ia-ink); font-weight: 700; }
+.ia-push { margin-left: auto; }
+.ia-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 0 0; }
+.ia-actions { display: flex; gap: 8px; }
+.ia-btn, .ia-row select, .ia-cap select, .ia-tabs button, .ia-seg button, .ia-pick button {
+  border: 1px solid #c6d5e8; border-radius: 6px; background: #fff; color: #12395f; padding: 8px 12px; font: inherit; max-width: 100%; cursor: pointer; white-space: nowrap;
+}
+.ia-btn:hover, .ia-tabs button:hover, .ia-seg button:hover, .ia-pick button:hover { background: #ecf5ff; }
+.ia-tabs, .ia-seg, .ia-pick { display: flex; gap: 4px; flex-wrap: wrap; }
+.ia-tabs button.is-on, .ia-seg button.is-on, .ia-pick button.is-on { color: #fff; background: var(--ia-navy); border-color: var(--ia-navy); }
+.ia-scope { min-width: 0; max-width: 420px !important; }
+.ia-pick { margin-top: 14px; }
+
+.ia-card { background: #fff; border: 1px solid var(--ia-line); border-radius: 10px; margin-top: 14px; overflow: hidden; }
+.ia-pad { padding: 16px; }
+.ia-pad-x { padding: 0 16px 14px; }
+.ia-cap { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 13px 16px; }
+.ia-cap h2 { font-size: 16px; margin: 0; }
+.ia-ctrl { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.ia-lead { margin: 0 0 10px; font-weight: 600; }
+.ia-muted { color: var(--ia-muted); }
+.ia-small { font-size: 12px; margin: 8px 0 0; }
+.ia-warn { color: #8a5a00; font-size: 12px; margin-left: 2px; }
+.ia-alert { color: #ad2d2d; }
+.ia-na { color: #8aa0b6; font-size: 12px; }
+.ia-notice { background: #fff; border-left: 4px solid var(--ia-navy); padding: 8px 12px; margin-top: 12px; }
+.ia-foot { font-size: 12px; color: var(--ia-muted); margin-top: 18px; }
+.ia-foot a { color: var(--ia-link); }
+.ia-back { margin-top: 14px; margin-left: 16px; }
+
+/* 表 */
+.ia-scroll { overflow: auto; }
+.ia-table { white-space: nowrap; width: 100%; border-collapse: collapse; text-align: right; }
+.ia-table td, .ia-table th { padding: 11px 15px; border-top: 1px solid #e2e9f2; }
+.ia-table th { font-weight: 500; font-size: 13px; background: var(--ia-soft); color: #45617e; }
+.ia-table td:first-child, .ia-table th:first-child, .ia-table .ia-left { text-align: left; }
+.ia-table tbody tr:hover { background: #f6faff; }
+.ia-table .ia-key { font-weight: 700; background: #e9f3ff80; }
+.ia-table td[colspan] { text-align: left; }
+.ia-table tr.is-term-start td { border-bottom: 2px solid #9cb9d7; }
+.ia-table tr.ia-diff td { background: #fafcff; }
+.ia-table tr.is-sel td { background: #f2f8ff; }
+.is-plus { color: #097561; }
+.is-minus { color: #ad4d2d; }
+.ia-month { margin-right: 6px; }
+.ia-term { font-size: 11px; color: var(--ia-navy); border: 1px solid #9cb9d7; border-radius: 4px; padding: 1px 5px; margin-right: 4px; }
+.ia-chip { font-size: 11px; padding: 2px 6px; border-radius: 4px; color: #47647c; background: #edf2f6; margin-right: 4px; }
+.ia-chip.is-warn { color: #7a4a00; background: #fff4e0; }
+.ia-chip.is-muted { color: #6b7686; background: #f0f2f5; }
+.ia-badge { font-size: 12px; padding: 3px 7px; border-radius: 4px; color: #47647c; background: #edf2f6; }
+.ia-badge.is-paid { color: #09529b; background: #e1efff; }
+.ia-marks { display: inline-grid; grid-template-columns: 88px auto; align-items: center; gap: 8px; white-space: nowrap; }
+.ia-plan-tags { display: inline-flex; align-items: center; gap: 3px; }
+.ia-marks .ia-link { padding: 0; text-decoration: underline; text-underline-offset: 3px; }
+.ia-history { width: min(440px, 94vw); max-width: 94vw; max-height: 80dvh; border: 0; padding: 0; border-radius: 10px; color: var(--ia-ink); font: inherit; background: white; }
+.ia-history::backdrop { background: #102d5066; }
+.ia-history table { width: 100%; border-collapse: collapse; }
+.ia-page .ia-history :is(th,td) { text-align: left; position: static; min-width: 0; max-width: none; padding: 11px 14px; background: white; white-space: normal; }
+.ia-page .ia-history th { background: var(--ia-soft); }
+.ia-page .ia-history :is(th,td):first-child { white-space: nowrap; width: 34%; }
+.ia-history .ia-link { display: inline-block; padding: 3px 0; text-decoration: none; text-align: left; }
+.ia-history .ia-link:hover { text-decoration: underline; }
+.ia-link { border: none; color: var(--ia-link); padding: 3px; font: inherit; font-weight: 600; background: transparent; cursor: pointer; }
+.ia-link:hover { text-decoration: underline; }
+.ia-notes { margin: 0; padding: 10px 16px 12px 32px; border-top: 1px solid #e2e9f2; color: #5b4a1c; background: #fffbf0; font-size: 13px; }
+
+/* 棒グラフ（期の境目は破線、推移は連続） */
+.ia-bars { display: flex; padding: 0 14px 15px; }
+.ia-bar { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; flex: 1; min-width: 0; border: 0; background: none; padding: 2px; text-align: center; font: inherit; color: inherit; position: relative; }
+.ia-bar.is-link { cursor: pointer; border-radius: 6px; }
+.ia-bar.is-link:hover { background: #ecf5ff; }
+.ia-bar.is-term { border-left: 1px dashed #9cb9d7; }
+.ia-bar.is-term::before { content: attr(data-term); position: absolute; top: 0; left: 4px; font-size: 11px; color: var(--ia-muted); }
+.ia-bar-area { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 128px; border-bottom: 1px solid #c9d8ea; }
+.ia-bar-area strong { display: block; font-size: 13px; margin-bottom: 2px; }
+.ia-bar-area i { display: block; width: 46%; max-width: 76px; background: #86a7c6; border-radius: 4px 4px 0 0; }
+.ia-bar-area i.is-paid { background: #1866ac; }
+.ia-bar-month { display: block; margin-top: 4px; }
+.ia-bar-sub { display: block; font-size: 12px; color: var(--ia-muted); min-height: 18px; }
+
+/* 原稿の変更点 */
+.ia-diffs { margin: 0; }
+.ia-diff-item { padding: 10px 0; border-top: 1px solid #e2e9f2; }
+.ia-diff-item:first-child { border-top: 0; }
+.ia-diff-item dt { font-weight: 700; font-size: 13px; margin-bottom: 4px; }
+.ia-diff-item dd { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ia-before, .ia-after { display: block; padding: 8px 10px; border-radius: 6px; background: #f6f8fb; min-width: 0; }
+.ia-after { background: #eef6ff; }
+.ia-before small, .ia-after small { display: block; font-size: 11px; color: var(--ia-muted); }
+.ia-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* マニュアル */
+.ia-manual-backdrop { align-items: flex-start; }
+.ia-manual { background: #fff; color: var(--ia-ink, #112f51); width: min(1010px, 96vw); max-height: 94vh; overflow: auto; border-radius: 10px; padding: 18px; margin: 3vh auto;
+  font: 14px/1.6 "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif; --ia-navy: #0b365f; --ia-muted: #54708e; }
+.ia-manual .ia-cap { padding: 0 0 12px; }
+.ia-manual-text { margin: 12px 0; padding-left: 20px; }
+.ia-shot { display: block; width: 100%; padding: 0; border: 1px solid #dae4ee; background: #fff; cursor: zoom-in; }
+.ia-shot img { display: block; width: 100%; height: auto; }
+.ia-shot.is-zoom { cursor: zoom-out; overflow: auto; }
+.ia-shot.is-zoom img { width: auto; max-width: none; }
+
+/* 管理用の画面へ切り替えたときの戻るリンク */
+.jv-home-tabs a.jv-htab { text-decoration: none; }
+
+@media (max-width: 680px) {
+  .ia-page { font-size: 13px; }
+  .ia-page > :where(:not(.jm-backdrop)) { width: calc(100% - 16px); margin-left: 8px; }
+  .ia-head { padding: 10px 8px; }
+  .ia-title { font-size: 16px; }
+  .ia-card, .ia-back { margin-left: 8px; }
+  .ia-row { gap: 6px; }
+  .ia-row .ia-scope { width: 100%; max-width: none !important; }
+  .ia-actions { margin-left: 0; }
+  .ia-btn, .ia-tabs button, .ia-seg button, .ia-pick button { padding: 7px 8px; }
+  .ia-cap { padding: 10px; }
+  .ia-ctrl { margin-left: 0; }
+  .ia-cap .ia-push { margin-left: 0; }
+  .ia-table td, .ia-table th { padding: 9px 8px; }
+  .ia-table td:first-child, .ia-table th:first-child { position: sticky; left: 0; background: #f5f8fc; z-index: 1; white-space: normal; min-width: 6.5em; max-width: 8.5em; }
+  .ia-table td[colspan] { white-space: normal; min-width: 14em; }
+  .ia-bars { padding: 0 3px 10px; }
+  .ia-bar-area { height: 110px; }
+  .ia-bar-area strong { font-size: 11px; }
+  .ia-bar-area i { width: 65%; }
+  .ia-bar-sub { font-size: 10px; }
+  .ia-bar.is-term::before { font-size: 9px; left: 1px; }
+  .ia-diff-item dd { grid-template-columns: 1fr; }
+}

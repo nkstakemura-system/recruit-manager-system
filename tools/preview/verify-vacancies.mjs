@@ -620,7 +620,7 @@ try {
     await step("分析：募集案件→掲載回→原稿版、変更を含む月・縦線・前後比較", async () => {
       const ov = await evaluate(`fetch("/api/job-vacancies").then(r => r.json())`);
       const hvac = ov.postings.find(p => p.job_id === "fic-hvac-1");
-      await nav(`/job-marketing?vacancy=${hvac.vacancy_id}&posting_id=${hvac.id}&rev=2`, "!!document.querySelector('.jv-chart')", "分析");
+      await nav(`/job-marketing?view=vacancy&vacancy=${hvac.vacancy_id}&posting_id=${hvac.id}&rev=2`, "!!document.querySelector('.jv-chart')", "分析");
       const text = await evaluate("document.body.innerText");
       if (!text.includes("変更を含む月（内訳なし）")) throw new Error("変更を含む月の表示が無い");
       if (!text.includes("原稿変更（第2版）") || !text.includes("有料へ切替")) throw new Error("縦線の一覧が無い");
@@ -632,7 +632,7 @@ try {
       return "変更前 8月／変更後 11月";
     });
     await step("CSV取込：登録先（募集案件・B）→登録→同じCSVは CSV-E001", async () => {
-      await nav("/job-marketing", "!!document.querySelector('.jv-chart') || !!document.querySelector('.jv-drill')", "分析");
+      await nav("/job-marketing?view=vacancy", "!!document.querySelector('.jv-chart') ||!!document.querySelector('.jv-drill')", "分析");
       await realClick(byText("CSV取込"), "CSV取込");
       await waitFor(`!!document.querySelector(".jm-drop")`, "CSV取込モーダル");
       const name = `JobsCampaigns_20261101_20261130_${w}.csv`;

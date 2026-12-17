@@ -9,6 +9,7 @@ import { CandidatesModal, RevisionDialog, VisibilityDialog } from "./PostingDial
 import { CountButton, PostingFlags, VisibilityButton, VisibilityChip, analysisPath } from "./JobPostings";
 import { JobIdDialog, MoveRecordDialog } from "../vacancies/VacancyDialogs";
 import "../marketing/marketing.css";
+import { JobLinkDialog } from "../vacancies/JobLinkDialog";
 import "./postings.css";
 
 // URLはサーバー側でも http(s) に限定しているが、表示でもリンクにするのは http(s) だけにする
@@ -56,8 +57,18 @@ export default function JobPostingDetail() {
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState(null);
   const [notice, setNotice] = useState("");
-  const backTo = location.state?.from && /^\/(jobs|vacancies)/.test(location.state.from) ? location.state.from : "/jobs";
-  const backLabel = backTo.startsWith("/vacancies") ? "← 募集案件へ戻る" : "← 求人一覧へ戻る";
+  const targetRevision = new URLSearchParams(location.search).get("revision");
+  const fromAnalysis = /^\/job-marketing(?:\?|$)/.test(location.state?.from || "");
+  useEffect(() => {
+    if (!targetRevision || !data) return;
+    const target = document.getElementById("posting-rev-" + targetRevision);
+    if (!target) return;
+    target.closest("details").open = true;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({block: "center"});
+  }, [data, targetRevision]);
+  const backTo = fromAnalysis ? location.state.from : location.state?.from && /^\/(jobs|vacancies)/.test(location.state.from) ? location.state.from : "/jobs";
+  const backLabel = fromAnalysis ? "← 求人分析へ戻る" : backTo.startsWith("/vacancies") ? "← 募集案件へ戻る" : "← 求人一覧へ戻る";
 
   const load = useCallback(() => postingsApi.detail(id).then(res => {
     if (!res.ok) { setError(errorText(res, "求人を読み込めませんでした")); return; }
@@ -88,6 +99,7 @@ export default function JobPostingDetail() {
       <header className="jp-detail-head">
         <div className="jp-detail-title">
           {p.vacancy && <Link to={`/vacancies/${p.vacancy.id}`} className="jv-parent-link">募集案件：{p.vacancy.code && `${p.vacancy.code} `}{p.vacancy.title}{p.vacancy.status === "closed" ? "（募集終了）" : ""}</Link>}
+          {p.vacancy !== undefined && <button type="button" className="jm-link" onClick={() => setDialog({ type: "link", posting: p })}>{p.vacancy ? "所属変更" : "未所属 · 募集案件に紐付け"}</button>}
           <h2 className="jm-h2">{p.code && <span className="nks-code jv-code-h">{p.code}</span>}{p.title}</h2>
           <div className="jp-sub">
             <span className="jm-chip" title="旧・職種別分析で集計する職種">{p.category_name}</span>
@@ -205,7 +217,9 @@ export default function JobPostingDetail() {
         {data.revisions.length === 0 ? <p className="jm-sub">修正履歴はありません（求人原稿が未登録です）。</p> : (
           <ol className="jp-revisions">
             {data.revisions.map(r => (
-              <li key={r.id}>
+              <li key={r.id} id={"posting-rev-" + r.id} tabIndex={-1}
+                  style={targetRevision === String(r.id) ? { background: "#edf5ff", outline: "2px solid #608ec4" } : undefined}>
+                {targetRevision === String(r.id) && fromAnalysis && <button type="button" className="jp-back" onClick={() => navigate(backTo)}>← 求人分析へ戻る</button>}
                 <div className="jp-rev-head"><b>第{r.revision_no}版</b><span>{r.created_at}</span>{r.actor && <span className="jm-meta">{r.actor}</span>}</div>
                 {r.revision_no > 1 ? (
                   <p className="jp-rev-note">修正内容：{r.change_summary}{r.change_reason ? `／修正理由：${r.change_reason}` : ""}</p>
@@ -241,6 +255,7 @@ export default function JobPostingDetail() {
       </details>
 
       {dialog?.type === "revision" && <RevisionDialog detail={data} onClose={() => setDialog(null)} onSaved={no => done(no === 1 ? "求人原稿を登録しました。" : `求人原稿を第${no}版として保存しました（前の版は修正履歴に残ります）。`)} />}
+      {dialog?.type === "link" && <JobLinkDialog posting={dialog.posting} onClose={() => setDialog(null)} onSaved={() => done("募集案件の所属を更新しました。")} />}
       {dialog?.type === "visibility" && <VisibilityDialog posting={p} onClose={() => setDialog(null)} onSaved={v => done(`${VISIBILITY[v]}にしました。`)} />}
       {dialog?.type === "people" && <CandidatesModal posting={p} kind={dialog.kind} onClose={() => setDialog(null)} />}
       {dialog?.type === "jobid" && <JobIdDialog posting={p} onClose={() => setDialog(null)} onSaved={res => done(`求人ID・参照番号「${res.job_id}」を登録しました。CSV取込でこの掲載回の実績として照合されます。`)} />}

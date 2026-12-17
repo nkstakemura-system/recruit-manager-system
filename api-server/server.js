@@ -508,7 +508,7 @@ const postingRoute = handler => async (req, res) => {
   }
 };
 app.get("/api/job-postings", postingRoute(async () => jobPostings.overview(await postingStoreFor())));
-app.post("/api/job-postings", postingRoute(async req => jobPostings.createPosting(await postingStoreFor(), req.body, selectionActor(req))));
+app.post("/api/job-postings", postingRoute(async req => jobPostings.createStandalone(await postingStoreFor(), req.body, selectionActor(req))));
 app.get("/api/job-postings/:id", postingRoute(async req => jobPostings.detail(await postingStoreFor(), req.params.id)));
 app.get("/api/job-postings/:id/candidates", postingRoute(async req => jobPostings.candidates(await postingStoreFor(), req.params.id, req.query.kind)));
 app.post("/api/job-postings/:id/revisions", postingRoute(async req => jobPostings.addRevision(await postingStoreFor(), req.params.id, req.body, selectionActor(req))));

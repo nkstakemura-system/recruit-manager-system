@@ -216,7 +216,7 @@ async function overview(store) {
   const order = new Map(categories.map((c, i) => [String(c.id), i]));
   rows.sort((a, b) => (order.get(a.category_id) ?? 999) - (order.get(b.category_id) ?? 999) || Number(a.id) - Number(b.id));
   return {
-    ready: true, as_of: p.todayTokyo(), postings: rows, counts: p.visibilityCounts(rows), media: p.mediaOptions(rows), revision_ext: await revisionExtReady(store),
+    ready: true, as_of: p.todayTokyo(), vacancy_ready: store.vacancy === true, postings: rows, counts: p.visibilityCounts(rows), media: p.mediaOptions(rows), revision_ext: await revisionExtReady(store),
     categories: categories.map(c => ({ id: String(c.id), name: c.name, is_active: c.is_active })),
   };
 }
@@ -272,6 +272,15 @@ async function candidates(store, id, kind) {
 // ---------- 求人の登録・修正・公開状態 ----------
 
 const randomKey = () => crypto.randomBytes(9).toString("base64url");
+
+// 旧画面からの単独登録は募集案件導入前のみ。移行用の内部処理は維持する。
+async function createStandalone(store, body, actor) {
+  if (store.vacancy === true) {
+    const p = await ensureReady(store);
+    throw p.postingError(409, "画面を更新して募集案件を選んでください", { code: "vacancy_required" });
+  }
+  return createPosting(store, body, actor);
+}
 
 async function createPosting(store, body, actor) {
   const p = await ensureReady(store);
@@ -465,7 +474,7 @@ async function setCandidateLink(store, candidateId, value, actor) {
 }
 
 module.exports = {
-  overview, detail, candidates, createPosting, addRevision, setVisibility, candidateLink, applyLink, assertLinkConsistent, setCandidateLink,
+  overview, detail, candidates, createPosting, createStandalone, addRevision, setVisibility, candidateLink, applyLink, assertLinkConsistent, setCandidateLink,
   selectionState, currentLinks, summaries, HIRED_KINDS, UNAVAILABLE_MESSAGE, mediaJobDuplicate, duplicateMediaJobError, revisionExtReady, latestBy,
   urlDuplicate, duplicateUrlError, clientKeyOf,
 };

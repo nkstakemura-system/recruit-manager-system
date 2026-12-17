@@ -9,6 +9,7 @@
 //       node tools/preview/preview-server.cjs --no-postings-table（求人一覧のテーブル未作成の状態＝migration 005 適用前）
 //       node tools/preview/preview-server.cjs --real-csv <フォルダ>（実際のCSVを「確認待ち」として画面に渡す。自動では登録しない）
 //       node tools/preview/preview-server.cjs --real-csv <フォルダ> --seed-json <JSON>（既存実績のスナップショットを先に登録して、置き換えの確認をする。JSONはリポジトリに置かない）
+//       node tools/preview/preview-server.cjs --indeed-demo（Indeed 求人分析の架空データを追加する）
 // 検証の基準日（PREVIEW_NOW=2026-10-29T12:00:00+09:00 など）。指定したときだけ、このプレビューの「現在時刻」を固定する
 // （日付に依存する検証を実行日によらず同じ結果にするため。アプリの処理は変更しない。本番では使わない）
 const PREVIEW_NOW = process.env.PREVIEW_NOW ? Date.parse(process.env.PREVIEW_NOW) : null;
@@ -97,6 +98,8 @@ const vacancyStore = createMemoryVacancyStore({ postingStore, ready: vacanciesTa
 // 求人一覧・応募者のひも付け・CSV取込は、募集案件のテーブルが有れば募集案件に対応した保存先を使う（本番の server.js と同じ）
 const pstore = vacanciesTable ? vacancyStore : postingStore;
 const vacancyDemo = process.argv.includes("--vacancy-demo");
+// Indeed 求人分析（2026/12 改修）の架空データ（無料→有料→無料、原稿の複数回更新、月合計だけの求人、期間重複、未収集日・未取得）
+const indeedDemo = process.argv.includes("--indeed-demo");
 
 // 実CSVの確認（--real-csv <フォルダ>）。Indeedのレポート（EngagementSummary_*.csv・JobsCampaigns_*.csv）と旧管理CSV（求人マーケティング*.csv）だけを読み取り、
 // メモリ上に「確認待ち」として保持する。職種・年・「応募」の意味などは画面で利用者が確定し、取込後もメモリ内のみ（DB・Gitには入らない）。
@@ -290,6 +293,80 @@ async function seedVacancies() {
   return created;
 }
 
+// Indeed 求人分析（2026/12 改修）の架空データ（--indeed-demo）。本番と同じ CSV取込・募集案件・求人一覧・掲載状態のAPIで登録する（実在の求人・応募者ではない）。
+// * 省エネ環境部 電気工事スタッフ：Indeed の日別CSV（2026/6/1〜12/16）。無料→有料（11/16）→無料（12/1）。原稿は 9/16・11/16 に更新（11/16 は有料化と同じ日）。
+//   8/20 は記録なし（未収集日）、10/5 はクリック数が空欄（未取得）。同じ募集案件のハローワークの掲載回の実績は Indeed 分析に含めない
+// * 営業部 ルート営業スタッフ：JobsCampaigns（求人別の月合計）だけ（7〜11月）。10/15 に有料へ切替（月の途中のため、月合計は日割りせず前後に分けない）。
+//   9/10〜9/20 の手入力が9月の月合計と重なる（重ねて登録した例。9月は合算しない）。原稿は 8/20 に更新
+async function seedIndeed() {
+  const m = await jmShared;
+  const by = "preview-seed@web";
+  let hashSeq = 0;
+  const hash = () => { hashSeq += 1; return "d".repeat(60) + String(hashSeq).padStart(4, "0"); };
+  // 募集案件（職種は新しい職種として追加される。既存の架空実績の職種とは混ざらない）
+  const vElec = await vacancies.createVacancy(vacancyStore, { registered_on: "2026-06-01", department: "省エネ環境部", job_type: "電気工事スタッフ", recruit_class: "general", location: "ときがわ町" }, by);
+  const vSales = await vacancies.createVacancy(vacancyStore, { registered_on: "2026-07-01", department: "営業部", job_type: "ルート営業スタッフ", recruit_class: "general", location: "ときがわ町" }, by);
+  // 日別CSV（決まった計算式の架空の値）
+  const daily = [];
+  for (const date of m.eachDay("2026-06-01", "2026-12-16")) {
+    if (date === "2026-08-20") continue; // 記録なし（未収集日）
+    const i = Number(date.slice(5, 7)) * 31 + Number(date.slice(8, 10));
+    const paid = date >= "2026-11-16" && date <= "2026-11-30";
+    const afterRev = date >= "2026-09-16";
+    const impressions = (paid ? 128 : afterRev ? 54 : 41) + (i * 7) % 13;
+    const clicks = date === "2026-10-05" ? null : Math.round(impressions * (paid ? 0.041 : afterRev ? 0.05 : 0.032)) + (i % 2);
+    const applies = paid ? (i % 7 === 0 ? 1 : 0) : (i % 23 === 0 ? 1 : 0);
+    daily.push({ date, impressions, clicks, apply_starts: applies + (i % 11 === 0 ? 1 : 0), applies, cost: paid ? 1200 : 0 });
+  }
+  await marketing.importCsv(pstore, {
+    file_name: "EngagementSummary_20260601_20261216_架空.csv", file_hash: hash(), format: "indeed",
+    entries: [{ record: { category_id: vElec.category_id, media: "Indeed", period_start: "2026-06-01", period_end: "2026-12-16", plan_type: "free", daily },
+      posting: { job_id: "fic-elec-01", job_title: "架空：電気工事スタッフ" }, target: { vacancy_id: vElec.id } }],
+  }, by);
+  // JobsCampaigns（月合計）
+  const HEADER = ["求人名", "参照番号", "勤務地", "ステータス", "表示回数", "クリック数", "クリック率", "応募開始数", "応募数", "費用", "通貨"];
+  const months = [["2026-07", 812, 30, 2, 1, 0], ["2026-08", 760, 25, 1, 1, 0], ["2026-09", 905, 36, 2, 2, 0], ["2026-10", 1320, 52, 3, 2, 16000], ["2026-11", 1610, 63, 4, 3, 30000]];
+  for (const [mo, imp, clk, st, ap, cost] of months) {
+    const range = m.monthRange(mo);
+    const fileName = `JobsCampaigns_${range.start.replaceAll("-", "")}_${range.end.replaceAll("-", "")}_架空.csv`;
+    const parsed = m.parseIndeedJobs([HEADER, ["架空：ルート営業スタッフ（新規開拓なし）", "fic-sales-10", "埼玉県比企郡ときがわ町", "募集中", String(imp), String(clk), "0.04", String(st), String(ap), String(cost), "JPY"]], fileName);
+    const entries = parsed.postings.map(p => ({ ...m.jobsPostingRecord(p, { categoryId: vSales.category_id, periodStart: range.start, periodEnd: range.end, planType: mo >= "2026-11" ? "paid" : "free", periodConfirmed: true, filePeriod: { start: range.start, end: range.end } }), target: { vacancy_id: vSales.id } }));
+    await marketing.importCsv(pstore, { file_name: fileName, file_hash: hash(), format: "indeed_jobs", entries }, by);
+  }
+  const view = await jobPostings.overview(pstore);
+  const pid = jobId => view.postings.find(p => p.job_id === jobId).id;
+  const elec = pid("fic-elec-01");
+  const sales = pid("fic-sales-10");
+  // 原稿版（版の登録日が原稿の変更日）・掲載の開始
+  await postingStore.transaction(async tx => {
+    const base = { location: "埼玉県比企郡ときがわ町", employment_type: "正社員", salary: "月給25万円〜35万円", work_hours: "8:00〜17:00（休憩60分）", holidays: "日曜・祝日、隔週土曜", actor: by };
+    await tx.insertRevision({ posting_id: elec, revision_no: 1, title: "架空：電気工事スタッフ", body: "架空の求人内容です。\n・電気設備の工事\n・点検", ...base, created_at: "2026-06-01 09:00" });
+    await tx.insertRevision({ posting_id: elec, revision_no: 2, title: "架空：電気工事スタッフ（太陽光・蓄電池・エコキュート）", body: "架空の求人内容です。\n・太陽光パネル・蓄電池・エコキュートの設置工事\n・点検", ...base,
+      change_summary: "見出しに工事内容を追加", change_reason: "架空：クリック率が低いため", created_at: "2026-09-16 10:00" });
+    await tx.insertRevision({ posting_id: elec, revision_no: 3, title: "架空：電気工事スタッフ（太陽光・蓄電池・エコキュート）", body: "【仕事内容】太陽光パネル・蓄電池・エコキュートの設置工事です。\n架空の求人内容です。\n・点検", ...base,
+      salary: "月給27万円〜37万円（資格手当込み）", change_summary: "仕事内容を冒頭に移動・給与を更新", change_reason: "架空：有料掲載の開始に合わせて見直し", created_at: "2026-11-16 08:30" });
+    await tx.insertVisibility({ posting_id: elec, seq: 1, previous_visibility: null, visibility: "public", effective_date: "2026-06-01", reason: null, actor: by });
+    await tx.insertRevision({ posting_id: sales, revision_no: 1, title: "架空：ルート営業スタッフ", body: "架空の求人内容です（ルート営業）。", employment_type: "正社員", actor: by, created_at: "2026-07-01 09:00" });
+    await tx.insertRevision({ posting_id: sales, revision_no: 2, title: "架空：ルート営業スタッフ（新規開拓なし）", body: "架空の求人内容です（ルート営業・新規開拓なし）。", employment_type: "正社員",
+      change_summary: "タイトルに「新規開拓なし」を追加", actor: by, created_at: "2026-08-20 11:00" });
+    await tx.insertVisibility({ posting_id: sales, seq: 1, previous_visibility: null, visibility: "public", effective_date: "2026-07-01", reason: null, actor: by });
+  });
+  // 掲載状態（掲載回ごと）：電気工事は 無料→有料→無料、営業は月の途中で有料へ
+  const plan = (categoryId, postingId, status, effective_date, extra = {}) => marketing.savePlanEvent(marketingStore, { category_id: categoryId, posting_id: postingId, status, effective_date, ...extra }, by);
+  await plan(vElec.category_id, elec, "free", "2026-06-01");
+  await plan(vElec.category_id, elec, "paid", "2026-11-16", { budget: "18000", note: "架空：有料掲載を15日間" });
+  await plan(vElec.category_id, elec, "free", "2026-12-01", { note: "架空：無料掲載に戻す" });
+  await plan(vSales.category_id, sales, "free", "2026-07-01");
+  await plan(vSales.category_id, sales, "paid", "2026-10-15", { budget: "30000" });
+  // 9月の月合計と重なる手入力（理由を付けて重ねて登録。9月は合算しない）
+  await marketing.saveRecord(pstore, { record: { category_id: vSales.category_id, posting_id: sales, media: "Indeed", period_start: "2026-09-10", period_end: "2026-09-20", plan_type: "free", impressions: 300, clicks: 12, applies: 1, source: "manual" },
+    allow_overlap: true, overlap_reason: "架空：期間の重なりの確認用" }, by);
+  // 同じ募集案件のハローワークの掲載回（Indeed 分析には含めない）
+  const hw = await jobPostings.createPosting(pstore, { category_id: vElec.category_id, media: "ハローワーク", job_id: "00000-90001", visibility: "public", effective_date: "2026-06-01", title: "架空：電気工事スタッフ（ハローワーク）", body: "架空" }, by);
+  await vacancies.assignPosting(vacancyStore, hw.id, { vacancy_id: vElec.id, expected_seq: 0, reason: "架空", confirm_category: true }, by);
+  await marketing.saveRecord(pstore, { record: { category_id: vElec.category_id, posting_id: hw.id, media: "ハローワーク", period_start: "2026-10-01", period_end: "2026-10-31", plan_type: "free", impressions: 9999, clicks: 999, applies: 9 } }, by);
+}
+
 // 架空の選考履歴（実際の操作と同じく selectionService 経由で追記する）
 async function seedHistory() {
   const step = async (id, kind, event_date, extra = {}) => {
@@ -376,7 +453,7 @@ async function api(req, res, pathname) {
   // 本番と同じ求人一覧API（jobPostingService）をメモリ保存先で実行する
   if (pathname === "/api/job-postings") {
     if (method === "GET") return selectionCall(res, () => jobPostings.overview(pstore));
-    if (method === "POST") { const body = await readBody(req); return selectionCall(res, () => jobPostings.createPosting(pstore, body, actor)); }
+    if (method === "POST") { const body = await readBody(req); return selectionCall(res, () => jobPostings.createStandalone(pstore, body, actor)); }
   }
   const jp = /^\/api\/job-postings\/(\d+)(?:\/(candidates|revisions|visibility|vacancy|job-id))?$/.exec(pathname);
   if (jp) {
@@ -583,6 +660,7 @@ const contentTypes = {
 (historyTable ? seedHistory() : Promise.resolve()).then(() => marketingTable && !realCsvDir && !seedJson ? seedMarketing() : null)
   .then(() => postingsTable && !realCsvDir && !seedJson ? seedPostings() : null)
   .then(() => vacanciesTable && vacancyDemo ? seedVacancies() : null)
+  .then(() => vacanciesTable && indeedDemo && !realCsvDir && !seedJson ? seedIndeed() : null)
   .then(() => marketingTable && seedJson ? seedSnapshot(seedJson) : null).then(() => http.createServer(async (req, res) => {
   try {
     const pathname = new URL(req.url, `http://${host}:${port}`).pathname;

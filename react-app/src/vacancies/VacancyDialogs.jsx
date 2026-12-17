@@ -374,9 +374,9 @@ export function ReopenVacancyDialog({ detail, onClose, onSaved }) {
 }
 
 // ---------- 既存の求人（掲載回）の所属（移行・訂正） ----------
-export function AssignDialog({ posting, vacancies = [], categories = [], onClose, onSaved }) {
+export function AssignDialog({ initialTarget = "", posting, vacancies = [], categories = [], onClose, onSaved }) {
   const candidates = useMemo(() => vacancyCandidates(posting, vacancies), [posting, vacancies]);
-  const [target, setTarget] = useState(posting.vacancy_id || candidates[0]?.vacancy_id || "");
+  const [target, setTarget] = useState(posting.vacancy_id || initialTarget);
   const [reason, setReason] = useState("");
   const [mismatch, setMismatch] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -422,7 +422,7 @@ export function AssignDialog({ posting, vacancies = [], categories = [], onClose
       {error && <p className="jm-error" role="alert">{error}</p>}
       <div className="jm-actions">
         <button type="button" className="jm-btn" onClick={onClose}>キャンセル</button>
-        <button type="button" className="jm-btn is-primary" disabled={busy || (mismatch && !confirm)} onClick={submit}>{target ? "所属させる" : "所属を解除する"}</button>
+        <button type="button" className="jm-btn is-primary" disabled={busy || (!target && !posting.vacancy_id) || (mismatch && !confirm)} onClick={submit}>{target || !posting.vacancy_id ? "所属させる" : "所属を解除する"}</button>
       </div>
     </Modal>
   );
