@@ -9,7 +9,7 @@ const now = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo", dat
 // revisionExt: 原稿の詳細項目（migration 006 の列）の保存先が有るか（false で 006 適用前を再現する）
 const EXT_KEYS = ["media_job_id", "job_description", "fixed_overtime", "break_time", "requirements", "benefits"];
 function createMemoryJobPostingStore({ marketingStore, candidates = [], selectionStore = null, ready = true, failOn = null, revisionExt = true } = {}) {
-  let db = { revisions: [], visibility: [], links: [] };
+  let db = { revisions: [], visibility: [], links: [], deadlines: [] };
   let seq = {};
   const nextId = table => String(seq[table] = (seq[table] || 0) + 1);
 
@@ -25,6 +25,8 @@ function createMemoryJobPostingStore({ marketingStore, candidates = [], selectio
       // created_at の指定はプレビューの架空データ（過去の原稿変更の再現）専用。API の保存では指定しない
       db.revisions.push({ ...clone(row), id: nextId("revisions"), posting_id: String(row.posting_id), created_at: row.created_at || now() });
     },
+    async listDeadlines() { return clone(db.deadlines); },
+    async insertDeadline(row) { db.deadlines.push({ ...clone(row), id: nextId("deadlines") }); },
     async listVisibility() { return clone(db.visibility); },
     async insertVisibility(row) {
       if (db.visibility.some(v => v.posting_id === String(row.posting_id) && v.seq === row.seq)) throw Object.assign(new Error("duplicate seq"), { code: "23505" });

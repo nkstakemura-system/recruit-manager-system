@@ -25,6 +25,7 @@ const READ_SQL = {
       employment_type, NULL::text AS salary, NULL::text AS work_hours, NULL::text AS holidays, NULL::text AS other_conditions, NULL::text AS contact_person,
       ${extSelect("r", ["media_job_id"])}, NULL::text AS change_summary, NULL::text AS change_reason, actor, ${tokyo("created_at")}
     FROM public.job_marketing_posting_revisions r ORDER BY posting_id, revision_no DESC`,
+  deadlines: `SELECT id::text AS id, posting_id::text AS posting_id, visibility_seq, to_char(deadline, 'YYYY-MM-DD') AS deadline FROM public.job_posting_deadlines ORDER BY id`,
   visibility: `SELECT id::text AS id, posting_id::text AS posting_id, seq, visibility, previous_visibility,
       to_char(effective_date, 'YYYY-MM-DD') AS effective_date, reason, actor, ${tokyo("created_at")}
     FROM public.job_marketing_posting_visibility ORDER BY posting_id, seq`,
@@ -100,6 +101,10 @@ function createPgJobPostingStore(db, marketingStore) {
           VALUES (${cols.map((c, i) => `$${i + 1}::${types[c] || "text"}`).join(", ")})`,
           cols.map(c => row[c] ?? null),
         );
+      },
+      async listDeadlines() { return (await client.query(READ_SQL.deadlines)).rows; },
+      async insertDeadline(row) {
+        await client.query("INSERT INTO public.job_posting_deadlines (posting_id, visibility_seq, deadline, actor) VALUES ($1::bigint,$2::integer,$3::date,$4::text)", [row.posting_id,row.visibility_seq,row.deadline,row.actor ?? null]);
       },
       async listVisibility() {
         const result = await client.query(

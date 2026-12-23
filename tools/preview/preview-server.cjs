@@ -38,6 +38,7 @@ const contacts = require(path.join(root, "api-server", "contactService.js"));
 const marketing = require(path.join(root, "api-server", "jobMarketingService.js"));
 const { createMemoryMarketingStore } = require(path.join(root, "api-server", "jobMarketingMemoryStore.js"));
 const jobPostings = require(path.join(root, "api-server", "jobPostingService.js"));
+const postingDeadlines = require(path.join(root, "api-server", "postingDeadlines.js"));
 const { createMemoryJobPostingStore } = require(path.join(root, "api-server", "jobPostingMemoryStore.js"));
 const vacancies = require(path.join(root, "api-server", "jobVacancyService.js"));
 const { createMemoryVacancyStore } = require(path.join(root, "api-server", "jobVacancyMemoryStore.js"));
@@ -457,17 +458,19 @@ async function api(req, res, pathname) {
     const [status,data] = await previewFeedback(await readBody(req),actor);
     return send(res,status,data);
   }
+  if (pathname === "/api/posting-deadlines" && method === "GET") return selectionCall(res, () => postingDeadlines.list(pstore));
   if (pathname === "/api/job-postings") {
     if (method === "GET") return selectionCall(res, () => jobPostings.overview(pstore));
     if (method === "POST") { const body = await readBody(req); return selectionCall(res, () => jobPostings.createStandalone(pstore, body, actor)); }
   }
-  const jp = /^\/api\/job-postings\/(\d+)(?:\/(candidates|revisions|visibility|vacancy|job-id))?$/.exec(pathname);
+  const jp = /^\/api\/job-postings\/(\d+)(?:\/(candidates|revisions|visibility|vacancy|job-id|deadline))?$/.exec(pathname);
   if (jp) {
     const [, postingId, part] = jp;
     if (!part && method === "GET") return selectionCall(res, () => jobPostings.detail(pstore, postingId));
     if (part === "candidates" && method === "GET") return selectionCall(res, () => jobPostings.candidates(pstore, postingId, new URL(req.url, "http://x").searchParams.get("kind")));
     const body = method === "POST" ? await readBody(req) : {};
     if (part === "revisions" && method === "POST") return selectionCall(res, () => jobPostings.addRevision(pstore, postingId, body, actor));
+    if (part === "deadline" && method === "POST") return selectionCall(res, () => postingDeadlines.save(pstore, postingId, body, actor));
     if (part === "visibility" && method === "POST") return selectionCall(res, () => jobPostings.setVisibility(pstore, postingId, body, actor));
     if (part === "vacancy" && method === "POST") return selectionCall(res, () => vacancies.assignPosting(vacancyStore, postingId, body, actor));
     if (part === "job-id" && method === "POST") return selectionCall(res, () => vacancies.addPostingJobId(vacancyStore, postingId, body, actor));

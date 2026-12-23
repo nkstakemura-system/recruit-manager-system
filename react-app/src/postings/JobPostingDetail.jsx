@@ -11,6 +11,7 @@ import { JobIdDialog, MoveRecordDialog } from "../vacancies/VacancyDialogs";
 import "../marketing/marketing.css";
 import { JobLinkDialog } from "../vacancies/JobLinkDialog";
 import "./postings.css";
+import { PostingDeadline } from "./PostingDeadline";
 
 // URLはサーバー側でも http(s) に限定しているが、表示でもリンクにするのは http(s) だけにする
 const safeHref = u => typeof u === "string" && /^https?:\/\/\S+$/i.test(u) ? u : null;
@@ -158,6 +159,7 @@ export default function JobPostingDetail() {
 
       <section className="jm-card jp-section">
         <h3 className="jp-h3">公開状態の履歴<span className="jp-hint">NKS内部の管理状態（外部サイトの掲載とは別）</span></h3>
+        {p.visibility === "public" && <PostingDeadline key={p.id + ":" + p.visibility_seq + ":" + p.plan_status} posting={p} />}
         {visibility.events.length === 0 ? <p className="jm-sub">公開状態は未設定です。「公開状態を設定」から登録してください。</p> : (
           <>
             {visibility.public_periods.length > 0 && (

@@ -1,0 +1,15 @@
+.nks-deadline-alerts{border:1px solid #e7c987;background:#fffaf0;border-radius:8px;padding:12px 16px;margin:0 0 14px;color:#102b48}
+.nks-deadline-alerts h3{font-size:15px;margin:0 0 8px;font-weight:700}
+.nks-deadline-alerts h3 span{font-size:12px;margin-left:8px;color:#795500}
+.nks-deadline-alerts ul{list-style:none;padding:0;margin:0}
+.nks-deadline-alerts li{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #efe3c9}
+.nks-deadline-alerts a{color:#153e68;font-weight:600;overflow-wrap:anywhere}
+.nks-deadline-date,.nks-deadline-source{font-size:12px;color:#516276}
+.nks-deadline-danger,.nks-deadline-soon{display:inline-block;border-radius:4px;padding:3px 7px;font-size:12px;font-weight:700;white-space:nowrap}
+.nks-deadline-danger{color:#a11b27;background:#fde5e5}
+.nks-deadline-soon{color:#795500;background:#ffedc4}
+.nks-deadline-detail{margin:8px 0 12px;padding:10px;background:#f2f5f8;border-radius:6px}
+.nks-deadline-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
+.nks-deadline-line + .nks-deadline-line{margin-top:8px}
+.nks-deadline-line input{border:1px solid #a6b3bf;border-radius:4px;padding:6px;background:white;color:#102b48}
+.nks-deadline-error{color:#a11b27;font-size:13px;margin:6px 0}

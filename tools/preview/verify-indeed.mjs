@@ -260,6 +260,41 @@ try {
   await go("/candidates", "document.body.innerText.length > 100", "candidates");
   ok("応募者一覧は従来どおり表示", true);
 
+  // 掲載期限の入力とダッシュボード通知：架空求人だけを操作し、元の期限に戻す。
+  const deadlineData = await evaluate('fetch("/api/posting-deadlines").then(r=>r.json())');
+  const targetDeadline = deadlineData.deadlines.find(r => r.media === "Indeed" && r.start <= deadlineData.as_of);
+  if (!targetDeadline) throw new Error("期限試験用の公開中Indeed求人がありません");
+  await go("/jobs/" + targetDeadline.id, "!!document.querySelector('.nks-deadline-detail .nks-deadline-line')", "deadline detail");
+  ok("掲載期限の入力が求人詳細にある", await evaluate('__click("期限を変更")'));
+  await waitFor('!!document.querySelector("#posting-deadline-date")', "deadline input");
+  ok("標準日付入力と4桁年", await evaluate('__q("#posting-deadline-date").type==="date" && __q("#posting-deadline-date").max==="9999-12-31"'));
+  await evaluate(`__set(__q("#posting-deadline-date"), ${JSON.stringify(deadlineData.as_of)})`);
+  await evaluate('__click("保存",__q(".nks-deadline-detail"))');
+  await waitFor('document.querySelector(".nks-deadline-detail")?.innerText.includes("本日期限")', "saved deadline");
+  ok("保存した期限は求人詳細に反映", await evaluate('__q(".nks-deadline-detail").innerText.includes("手動設定")'));
+  await shot("07-posting-deadline");
+  await go("/", "!!document.querySelector('.nks-deadline-alerts')", "deadline alerts");
+  const alertLink = await evaluate(`__qa(".nks-deadline-alerts a").find(a=>a.getAttribute("href")==="/jobs/${targetDeadline.id}")?.textContent`);
+  ok("ダッシュボードに期限警告と求人リンク", Boolean(alertLink), alertLink);
+  await shot("08-deadline-dashboard");
+  await evaluate(`__qa(".nks-deadline-alerts a").find(a=>a.getAttribute("href")==="/jobs/${targetDeadline.id}").click()`);
+  await waitFor(`location.pathname==="/jobs/${targetDeadline.id}" && !!document.querySelector(".nks-deadline-detail .nks-deadline-line")`, "open from deadline alert");
+  ok("通知から該当求人へ移動", true);
+  await setViewport({ width:390,height:844,deviceScaleFactor:2,mobile:true });
+  await evaluate('__click("期限を変更")');
+  ok("スマートフォンで期限欄が画面幅内", await evaluate(`(()=>{const r=__q(".nks-deadline-detail");return r.scrollWidth<=r.clientWidth+1})()`));
+  await shot("09-deadline-mobile");
+  if (targetDeadline.manual) {
+    await evaluate(`__set(__q("#posting-deadline-date"), ${JSON.stringify(targetDeadline.deadline)})`);
+    await evaluate('__click("保存",__q(".nks-deadline-detail"))');
+  } else {
+    await evaluate('__click("自動目安に戻す") || __click("期限設定を解除")');
+  }
+  await waitFor('!!document.querySelector(".nks-deadline-line") && !document.querySelector("#posting-deadline-date")', "restore original deadline");
+  const restored = await evaluate(`fetch("/api/posting-deadlines").then(r=>r.json()).then(d=>d.deadlines.find(r=>r.id===${JSON.stringify(targetDeadline.id)}))`);
+  ok("元の期限に戻せる", restored.deadline === targetDeadline.deadline && restored.manual === targetDeadline.manual);
+  await setViewport({ width:1440,height:1000,deviceScaleFactor:1,mobile:false });
+
   // ---------- 9. スマートフォン ----------
   for (const width of [390, 320]) {
     await setViewport({ width, height: 844, deviceScaleFactor: 2, mobile: true });

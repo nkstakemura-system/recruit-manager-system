@@ -510,6 +510,8 @@ const postingRoute = handler => async (req, res) => {
     res.status(500).json({ error: "求人のデータを保存できませんでした" });
   }
 };
+app.get("/api/posting-deadlines", postingRoute(async () => require("./postingDeadlines").list(await postingStoreFor())));
+app.post("/api/job-postings/:id/deadline", postingRoute(async req => require("./postingDeadlines").save(await postingStoreFor(), req.params.id, req.body, selectionActor(req))));
 app.get("/api/job-postings", postingRoute(async () => jobPostings.overview(await postingStoreFor())));
 app.post("/api/job-postings", postingRoute(async req => jobPostings.createStandalone(await postingStoreFor(), req.body, selectionActor(req))));
 app.get("/api/job-postings/:id", postingRoute(async req => jobPostings.detail(await postingStoreFor(), req.params.id)));

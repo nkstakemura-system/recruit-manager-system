@@ -655,3 +655,29 @@ test("008 最初から協力業者の人を社員選考へ移行。受付の付�
   assert.equal(invalid.status,400);
   assert.equal((await call(path+"/job-posting")).data.link_id,link.link_id);
 });
+
+test("010 posting deadline migration, authenticated API, persisted overrides and protected history", { skip }, async () => {
+  await db.query("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF; IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF; END $$");
+  const beforeMigration = await snapshot();
+  await db.query(migration("010_posting_deadlines.sql"));
+  assert.deepEqual(await snapshot(), beforeMigration);
+  const perms = (await q("SELECT relrowsecurity, has_table_privilege('anon','public.job_posting_deadlines','SELECT') AS anon_select, has_table_privilege('authenticated','public.job_posting_deadlines','INSERT') AS auth_insert FROM pg_class WHERE oid='public.job_posting_deadlines'::regclass"))[0];
+  assert.deepEqual(perms,{relrowsecurity:true,anon_select:false,auth_insert:false});
+  const category = Object.values(await cats())[0];
+  const [{id}] = await q("INSERT INTO public.job_marketing_postings(category_id,media,external_key,title) VALUES($1,'Indeed','nks:deadline-test','架空期限テスト') RETURNING id::text",[category]);
+  await q("INSERT INTO public.job_marketing_posting_visibility(posting_id,seq,visibility,effective_date) VALUES($1,1,'public','2026-10-18')",[id]);
+  await q("INSERT INTO public.job_marketing_plan_events(kind,category_id,posting_id,status,effective_date) VALUES('change',$1,$2,'free','2026-10-18')",[category,id]);
+  const endpoint = "/api/job-postings/"+id+"/deadline";
+  assert.equal((await call("/api/posting-deadlines",{auth:false})).status,401);
+  assert.equal((await call(endpoint,{method:"POST",auth:false,body:{}})).status,401);
+  const get = async()=>{const res=await call("/api/posting-deadlines"); assert.equal(res.status,200,JSON.stringify(res.data));return res.data.deadlines.find(r=>r.id===id);};
+  const initial=await get();
+  const before=await snapshot();
+  const body={deadline:"2026-12-31",expected_version:initial.version,expected_seq:initial.visibility_seq};
+  assert.equal((await call(endpoint,{method:"POST",body})).status,200);
+  const saved=await get();assert.equal(saved.deadline,"2026-12-31");assert.equal(saved.manual,true);
+  assert.equal((await call(endpoint,{method:"POST",body})).status,409);
+  assert.equal((await call(endpoint,{method:"POST",body:{...body,deadline:null,expected_version:saved.version}})).status,200);
+  assert.equal((await get()).manual,false);
+  assert.deepEqual(await snapshot(),before);
+});

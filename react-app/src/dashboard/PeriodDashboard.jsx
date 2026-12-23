@@ -7,6 +7,7 @@ import { apiFetch } from "../api";
 import { getPlannedJoiners, calendarDate } from "../../../shared/hrSummary.mjs";
 import { availablePeriods, buildPeriodMetrics, periodInfo, periodOf } from "../../../shared/recruitMetrics.mjs";
 import "./dashboard.css";
+import { DeadlineAlerts } from "../postings/PostingDeadline";
 
 const yen = value => `¥${Math.round(value).toLocaleString()}`;
 const slash = date => date.replaceAll("-", "/");
@@ -190,6 +191,7 @@ export default function PeriodDashboard() {
         </div>
       </header>
 
+      <DeadlineAlerts />
       {!data.history_table && (
         <p className="nks-dash-alert">選考履歴テーブルが未作成のため、面接実績は0件です。</p>
       )}
